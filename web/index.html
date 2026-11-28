@@ -681,6 +681,9 @@ window.__vibeosFork = {
     // recovery and drops the saved theme with a red bar.
     bootFinished();
     window.__vibeosIntentionalUnload = true;
+    // A guest write still on its way to the workspace is saved first (on
+    // unkernel /mnt does not survive a reload; beads-tavc.66.7). Bounded.
+    try { if (typeof Sync !== 'undefined') await Sync.drain(); } catch {}
     location.reload();
   },
   // Served snapshots land as system/<file>.vibeos-served so read_file can see
