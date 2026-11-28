@@ -714,6 +714,20 @@ const Sync = {
   every: 60,          // seconds; 0 = off
   last: null,         // {at, moved, conflicts} of the most recent auto run
   watchers: new Set(),
+  // name -> the bytes' fingerprint as this page last pulled them. A file the
+  // guest keeps writing (ffmpeg, a log, a download in pieces) was pulled at
+  // its first settle and then read 'differs' forever: the folder held the
+  // first chunk, the machine the rest, and only a click moved it. When the
+  // folder still holds exactly what Sync itself put there, nobody else has
+  // touched it, so the machine's newer copy is a pull, not a conflict. On
+  // unkernel /mnt does not survive a reload, so the stuck copy was the one
+  // that came back (beads-tavc.66.6).
+  pulled: new Map(),
+  fingerprint(bytes) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+    return bytes.length + ':' + h.toString(16);
+  },
 
   onRun(fn) { this.watchers.add(fn); return () => this.watchers.delete(fn); },
 
@@ -786,7 +800,8 @@ const Sync = {
           const a = await Workspace.readAny(name);
           const b = await VM.readFile(name);
           state = (a.length === b.length && a.every((v, i) => v === b[i])) ? 'same'
-            : VM.staleSinceRestore(name, onDisk.modified) ? 'stale' : 'differs';
+            : VM.staleSinceRestore(name, onDisk.modified) ? 'stale'
+            : this.pulled.get(name) === this.fingerprint(a) ? 'pull' : 'differs';
         } catch { state = 'differs'; }
       }
       rows.push({ name, inWs, inVm, state });
@@ -798,8 +813,12 @@ const Sync = {
   // only files that are safe to move; anything conflicting is left for the
   // diff view. Sets VM.suppress so the folder -> VM direction cannot echo.
   async flushFromVM() {
-    if (VM.state !== 'ready' || !Workspace.open || this.busy) return;
+    if (VM.state !== 'ready' || !Workspace.open) return;
+    // A write that settles while a flush runs is not dropped: that flush may
+    // have read the file before the write, so one more runs after it.
+    if (this.busy) { this._again = true; return; }
     this.busy = true;
+    this._again = false;
     try {
       const d = await this.diff();
       if (d.error) return;
@@ -814,18 +833,24 @@ const Sync = {
         this.watchers.forEach(f => f());
       }
     } catch { /* never let a flush failure wedge the hook */ }
-    finally { this.busy = false; }
+    finally {
+      this.busy = false;
+      if (this._again) { this._again = false; this.flushFromVM(); }
+    }
   },
+  _again: false,
 
   async push(name) {
     const bytes = await Workspace.readAny(name);
     await VM.writeQuietly(name, bytes);
+    this.pulled.delete(name);
   },
   async pull(name) {
     let bytes;
     try { bytes = await VM.readFile(name); }
     catch (e) { throw new Error('/mnt/' + name + ' could not be read from the machine: ' + e.message); }
     await Workspace.writeAny(name, bytes);
+    this.pulled.set(name, this.fingerprint(bytes));
   },
 
   // Auto mode moves only the unambiguous ones. Anything that changed on both
