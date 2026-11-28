@@ -743,6 +743,9 @@ const Sync = {
       // is asked to warn. v86's snapshot keeps /mnt, so it never asks.
       VM.onWrite(() => { this.pending = true; });
       addEventListener('beforeunload', e => {
+        // Our own reloads (reload_os, Take the update) drain first and set the
+        // flag; they must not be asked about over the agent's own reload.
+        if (window.__vibeosIntentionalUnload) return;
         if (!this.pending || VM.engine !== 'unkernel' || !Workspace.open) return;
         e.preventDefault();
         e.returnValue = '';
@@ -850,6 +853,17 @@ const Sync = {
     }
   },
   _again: false,
+  // Our own reloads call this first: run the flush a pending guest write is
+  // waiting for, and wait for any running one, bounded so a stuck read can
+  // never hold the reload (beads-tavc.66.7).
+  async drain(maxMs = 5000) {
+    const until = Date.now() + maxMs;
+    while ((this.pending || this.busy) && Date.now() < until) {
+      if (!this.busy) await this.flushFromVM();
+      else await new Promise(r => setTimeout(r, 50));
+    }
+    return !this.pending;
+  },
 
   async push(name) {
     const bytes = await Workspace.readAny(name);
