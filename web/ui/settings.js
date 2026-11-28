@@ -103,18 +103,17 @@ function snapshotBox() {
 
 // ?engine=unkernel (beads-tavc.66.2): the machine is unkernel's, and the
 // Machine tab says so, with the exact source of the kernel it runs (GPL-2.0).
-// vibeos-writer's words (tavc.66.2). "ships here unmodified" holds only while
+// vibeos-writer's words (tavc.66.2, the disk lines tavc.66.4). "ships here unmodified" holds only while
 // the served wasm is byte-equal to UNKERNEL.version's release: a patch or a
 // new tag changes this line and UNKERNEL.source in the same PR.
 const UNKERNEL_COPY = {
   credit: 'This machine runs on unkernel by Pooya Parsa: the Linux kernel compiled to WebAssembly, running arm64 programs on an emulated CPU. Its kernel is GPL-2.0 and ships here unmodified; its SDK is MIT.',
   source: 'Source for this build',
-  // Placeholder keys until vibeos-writer's words land (tavc.66.4).
-  disk_persistent: 'unkernel.disk.persistent',
-  disk_memory: 'unkernel.disk.memory_other_tab',
-  disk_none: 'unkernel.disk.none_safe',
-  forget: 'unkernel.disk.forget',
-  forget_confirm: 'unkernel.disk.forget_confirm',
+  disk_persistent: 'Packages you install and files you change are saved in this browser and come back on your next visit.',
+  disk_memory: 'Another vibeOS tab is saving this machine. This tab started from a copy, so nothing you change here is saved.',
+  disk_none: 'This is a fresh machine for this visit, so nothing here is saved. Your saved changes are left as they are.',
+  forget: 'Forget saved changes',
+  forget_confirm: "Delete this machine's saved changes and start it fresh? This can't be undone. Files in /mnt belong to your workspace and stay as they are.",
 };
 function unkernelCredit() {
   const el = document.createElement('div');
