@@ -717,6 +717,25 @@ export function WorkspaceApp(body) {
   paint();
 }
 
+// Files: browse the workspace (private storage or a picked folder) and take
+// any file out of it. Download is the last step of a media job (ffmpeg writes
+// /mnt/x.gif, Sync pulls it into data/), and on private storage it is the
+// only way out (beads-bu0fa). A browser with no folder picker (Safari,
+// Firefox) still has OPFS: the pane lists it and only the picker is off.
+const FILES_VIEW_MAX = 1 << 20;   // bigger files are download-only, never read as text
+function downloadFile(handle, name) {
+  return handle.getFile().then(file => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = name;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    track('file_download', {});
+  });
+}
 export function FilesApp(body) {
   body.innerHTML = `
     <div class="row" style="margin-bottom:10px">
@@ -726,13 +745,7 @@ export function FilesApp(body) {
     <p class="tiny dimmer" style="margin:0 0 10px">data/ and apps/ are the machine's /mnt, flat — subdirectories under /mnt are not mirrored.</p>
     <div id="list"></div><div id="view"></div>`;
   const list = body.querySelector('#list'), view = body.querySelector('#view');
-
-  if (!CAP.supports.files) {
-    list.innerHTML = `<p class="note">No File System Access API in this browser. The same build
-      works in Chromium, or in the native binary where the filesystem is reached directly.</p>`;
-    body.querySelector('#pick').disabled = true;
-    return;
-  }
+  const say = (msg, cls = 'no small') => { view.textContent = ''; const m = document.createElement('p'); m.className = cls; m.textContent = msg; view.appendChild(m); };
 
   async function show(handle, label) {
     body.querySelector('#where').textContent = label;
@@ -741,31 +754,53 @@ export function FilesApp(body) {
     items.slice(0, 300).forEach(it => {
       const row = document.createElement('div');
       row.className = 'file';
+      row.dataset.name = it.name;
       // Names are the guest's to choose once Sync has pulled its files here.
       row.innerHTML = `<span>${it.dir ? '📁' : '📄'}</span><span></span>`;
-      row.lastChild.textContent = it.name;
+      row.children[1].textContent = it.name;
       row.onclick = async () => {
         if (it.dir) return show(it.handle, label + '/' + it.name);
         try {
-          const text = await CAP.read(it.handle);
+          const file = await it.handle.getFile();
           view.innerHTML = '<h3 style="margin-top:12px"></h3>';
           view.firstChild.textContent = it.name;
+          if (file.size > FILES_VIEW_MAX) { const p = document.createElement('p'); p.className = 'small muted'; p.textContent = `${Math.round(file.size / 1024)} KB`; view.appendChild(p); return; }
           const pre = document.createElement('pre');
-          pre.className = 'out'; pre.textContent = text.slice(0, 4000) || '(empty)';
+          pre.className = 'out'; pre.textContent = (await file.text()).slice(0, 4000) || '(empty)';
           view.appendChild(pre);
-        } catch (e) { view.textContent = ''; const m = document.createElement('p'); m.className = 'no small'; m.textContent = e.message; view.appendChild(m); }
+        } catch (e) { say(e.message); }
       };
+      if (!it.dir) {
+        const dl = document.createElement('button');
+        dl.type = 'button';
+        dl.className = 'btn sm file-download';
+        dl.title = 'Download ' + it.name;
+        dl.setAttribute('aria-label', 'Download ' + it.name);
+        dl.textContent = 'Download';
+        dl.style.marginLeft = 'auto';
+        dl.onclick = e => { e.stopPropagation(); downloadFile(it.handle, it.name).catch(err => say(err.message)); };
+        row.style.display = 'flex'; row.style.gap = '6px'; row.style.alignItems = 'center';
+        row.appendChild(dl);
+      }
       list.appendChild(row);
     });
     if (!items.length) list.innerHTML = '<p class="muted small">empty folder</p>';
   }
 
-  if (Workspace.open) show(Workspace.root, Workspace.root.name);
-  body.querySelector('#pick').onclick = async () => {
+  if (Workspace.open) show(Workspace.root, Workspace.label).catch(e => say(e.message));
+  const pick = body.querySelector('#pick');
+  // No folder picker (Safari, Firefox): the private workspace above still lists.
+  if (typeof window.showDirectoryPicker !== 'function') {
+    pick.disabled = true;
+    if (!Workspace.open) list.innerHTML = `<p class="note">No File System Access API in this browser. The same build
+      works in Chromium, or in the native binary where the filesystem is reached directly.</p>`;
+    return;
+  }
+  pick.onclick = async () => {
     try {
       const h = await window.showDirectoryPicker({ mode: 'read' });
       await show(h, h.name);
-    } catch (e) { if (e.name !== 'AbortError') { view.textContent = ''; const m = document.createElement('p'); m.className = 'no small'; m.textContent = e.message; view.appendChild(m); } }
+    } catch (e) { if (e.name !== 'AbortError') say(e.message); }
   };
 }
 
