@@ -103,12 +103,17 @@ function snapshotBox() {
 
 // ?engine=unkernel (beads-tavc.66.2): the machine is unkernel's, and the
 // Machine tab says so, with the exact source of the kernel it runs (GPL-2.0).
-// vibeos-writer's words (tavc.66.2). "ships here unmodified" holds only while
+// vibeos-writer's words (tavc.66.2, the disk lines tavc.66.4). "ships here unmodified" holds only while
 // the served wasm is byte-equal to UNKERNEL.version's release: a patch or a
 // new tag changes this line and UNKERNEL.source in the same PR.
 const UNKERNEL_COPY = {
   credit: 'This machine runs on unkernel by Pooya Parsa: the Linux kernel compiled to WebAssembly, running arm64 programs on an emulated CPU. Its kernel is GPL-2.0 and ships here unmodified; its SDK is MIT.',
   source: 'Source for this build',
+  disk_persistent: 'Packages you install and files you change are saved in this browser and come back on your next visit.',
+  disk_memory: 'Another vibeOS tab is saving this machine. This tab started from a copy, so nothing you change here is saved.',
+  disk_none: 'This is a fresh machine for this visit, so nothing here is saved. Your saved changes are left as they are.',
+  forget: 'Forget saved changes',
+  forget_confirm: "Delete this machine's saved changes and start it fresh? This can't be undone. Files in /mnt belong to your workspace and stay as they are.",
 };
 function unkernelCredit() {
   const el = document.createElement('div');
@@ -120,6 +125,34 @@ function unkernelCredit() {
   a.rel = 'noopener';
   a.textContent = UNKERNEL_COPY.source;
   el.append(UNKERNEL_COPY.credit + ' ', a);
+  return el;
+}
+// Where the machine's changes live this boot (Unkernel.disk), and Forget.
+function unkernelDisk() {
+  const el = document.createElement('div');
+  el.className = 'tiny unkernel-disk';
+  el.style.cssText = 'padding:6px 10px;border-bottom:1px solid var(--barline);display:flex;gap:8px;align-items:center';
+  const line = document.createElement('span');
+  const d = Unkernel.disk;
+  line.className = 'unkernel-disk-line';
+  line.dataset.mode = d.mode;
+  line.textContent = d.mode === 'persistent' ? UNKERNEL_COPY.disk_persistent : d.mode === 'memory' ? UNKERNEL_COPY.disk_memory : UNKERNEL_COPY.disk_none;
+  el.append(line);
+  if (d.mode === 'persistent') {
+    const b = document.createElement('button');
+    b.className = 'btn sm';
+    b.id = 'unkernelForget';
+    b.textContent = UNKERNEL_COPY.forget;
+    const err = document.createElement('span');
+    err.className = 'no';
+    b.onclick = async () => {
+      if (!confirm(UNKERNEL_COPY.forget_confirm)) return;
+      b.disabled = true; err.textContent = '';
+      try { await Unkernel.forgetDisk(VM); }
+      catch (e) { err.textContent = e.message; b.disabled = false; }
+    };
+    el.append(b, err);
+  }
   return el;
 }
 
@@ -135,7 +168,7 @@ export function ConsoleApp(body, win) {
       hint.style.cssText = 'padding:6px 10px;border-bottom:1px solid var(--barline)';
       hint.textContent = 'Machine console: boot and kernel output. To run commands, use the Terminal.';
       body.appendChild(hint);
-      if (VM.engine === 'unkernel') body.appendChild(unkernelCredit());
+      if (VM.engine === 'unkernel') { body.appendChild(unkernelCredit()); body.appendChild(unkernelDisk()); }
       else { body.appendChild(imageSwitch()); body.appendChild(snapshotBox()); }
       body.appendChild(VM.screen);
       return;

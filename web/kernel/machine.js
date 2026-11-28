@@ -899,8 +899,11 @@ function overlayWrites(buf, offset, data) {
    wisp.unkernel.dev). /mnt is a MemoryFs of the SDK's, mounted over 9p on
    vsock (beads-tavc.66.3): VM.readFile/writeFile/listFiles/onWrite read and
    write it host-side, and the guest's own writes come back through its
-   onChange, so Sync, the guest CLI and SystemMirror run as on v86. Not yet:
-   snapshots, read_desktop's VGA screen (they read VM.emu, null here).
+   onChange, so Sync, the guest CLI and SystemMirror run as on v86. The
+   root file system persists in a data disk of the SDK's (IndexedDB,
+   beads-tavc.66.4) instead of a v86 snapshot: rules below, at Unkernel.disk.
+   No memory snapshot (with a 0.5 s boot it buys little). Not yet:
+   read_desktop's VGA screen (it reads VM.emu, null here).
 
    The kernel (GPL-2.0) is served as its own file, unmodified, from
    UNKERNEL_ASSETS, with the SDK (MIT) beside it, exactly as the npm
@@ -914,6 +917,8 @@ const UNKERNEL = {
   distro: 'alpine.erofs',
   memoryMiB: 256,
   routeWaitMs: 10000,
+  diskName: 'vibeos-kwdata',      // IndexedDB "kwdisk:vibeos-kwdata-v1"
+  diskLock: 'vibeos-unkernel-disk',
 };
 const Unkernel = {
   on: (() => { try { return new URLSearchParams(location.search).get('engine') === 'unkernel'; } catch { return false; } })(),
@@ -924,6 +929,50 @@ const Unkernel = {
   running: new Set(),
   fs: null,            // the MemoryFs at the guest's /mnt
   _mntOff: null,
+  // The root file system's changes, decided once per boot and never after
+  // (v86's VM.store rule): 'persistent' (this tab holds the lock and the
+  // IndexedDB disk is attached), 'memory' (a copy of the saved disk, written
+  // nowhere: another tab holds it), or 'none' (?safe=1 or a recovery boot:
+  // a fresh system, the saved disk left alone). why says which.
+  disk: { mode: 'none', why: '' },
+  _diskLockRelease: null,
+  // One tab writes the disk. The lock is held for the life of the page; a
+  // second tab gets null and boots on a memory copy.
+  async diskLock() {
+    if (this._diskLockRelease) return true;
+    if (!navigator.locks) return true;
+    return new Promise(resolve => {
+      navigator.locks.request(UNKERNEL.diskLock, { ifAvailable: true }, lock => {
+        if (!lock) { resolve(false); return; }
+        resolve(true);
+        return new Promise(release => { this._diskLockRelease = release; });
+      }).catch(() => resolve(false));
+    });
+  },
+  async decideDisk() {
+    const b = window.__vibeosBoot || {};
+    if (b.safe) return { mode: 'none', why: 'safe' };
+    if (b.recovering) return { mode: 'none', why: 'recovering' };
+    if (typeof indexedDB === 'undefined') return { mode: 'none', why: 'no IndexedDB' };
+    return (await this.diskLock()) ? { mode: 'persistent', why: '' } : { mode: 'memory', why: 'another tab' };
+  },
+  diskSpec(disk) {
+    if (disk.mode === 'none') return [];
+    return [{ kind: 'data', template: 'bundled', name: UNKERNEL.diskName, mode: disk.mode === 'persistent' ? 'persistent' : 'snapshot' }];
+  },
+  // The Machine tab's Forget: stop the machine, delete the saved disk, boot
+  // fresh. Refused while another tab holds the disk (it would write it back).
+  async forgetDisk(V) {
+    if (this.disk.mode !== 'persistent') throw new Error('this tab does not hold the saved disk (' + (this.disk.why || this.disk.mode) + '), so it cannot forget it');
+    await V.teardown();
+    if (this._lastExit) await this._lastExit;
+    const dbs = indexedDB.databases ? await indexedDB.databases() : [{ name: 'kwdisk:' + UNKERNEL.diskName + '-v1' }];
+    for (const db of dbs) {
+      if (!db.name || !db.name.startsWith('kwdisk:' + UNKERNEL.diskName + '-')) continue;
+      await new Promise((res, rej) => { const r = indexedDB.deleteDatabase(db.name); r.onsuccess = res; r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('the saved disk is still open (' + db.name + ')')); });
+    }
+    await V.boot();
+  },
   async available() {
     try { return (await fetch(UNKERNEL_ASSETS + 'web.mjs', { method: 'HEAD' })).ok; }
     catch { return false; }
@@ -958,10 +1007,12 @@ const Unkernel = {
       V.screen.style.cssText = "background:#000;color:var(--titletext);height:100%;overflow:auto;margin:0;padding:6px;font:13px/1.2 'JetBrains Mono',monospace;white-space:pre-wrap;outline:none";
       if (ws) V.net = 'connecting';
       this.fs = new mod.MemoryFs();
+      this.disk = await this.decideDisk();
       const kernel = await mod.createKernel({
         distro: UNKERNEL_ASSETS + UNKERNEL.distro,
         memoryMiB: UNKERNEL.memoryMiB,
         mounts: { '/mnt': this.fs },
+        disks: this.diskSpec(this.disk),
         ...(ws ? { net: mod.wispBackend([ws]) } : {}),
       });
       if (seq !== V._bootSeq) { try { kernel.stop(); } catch {} return; }
@@ -1023,8 +1074,13 @@ const Unkernel = {
     this.fs = null;
     for (const ac of this.running) { try { ac.abort(); } catch {} }
     this.running.clear();
-    if (kernel) { try { kernel.stop(); } catch {} }
+    if (kernel) {
+      try { kernel.stop(); } catch {}
+      // The instance closes the disks it built at exit; Forget waits for it.
+      this._lastExit = Promise.race([kernel.exited.catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+    }
   },
+  _lastExit: null,
   async exec(V, cmd, timeoutMs) {
     if (V.state !== 'ready' || !this.vm) throw new Error('Linux is not running yet.');
     const ac = new AbortController();
