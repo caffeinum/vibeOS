@@ -723,6 +723,7 @@ const Sync = {
   // unkernel /mnt does not survive a reload, so the stuck copy was the one
   // that came back (beads-tavc.66.6).
   pulled: new Map(),
+  pending: false,     // a guest write has not reached the workspace yet
   fingerprint(bytes) {
     let h = 0x811c9dc5;
     for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
@@ -737,6 +738,15 @@ const Sync = {
     // machine to tell it when writes settle, and the VM names nobody.
     if (!this._subscribed) {
       this._subscribed = VM.onWrite(() => this.flushFromVM(), { settled: true });
+      // A guest write not yet in the workspace (beads-tavc.66.7). On unkernel
+      // /mnt does not survive a reload, so leaving now loses it: the browser
+      // is asked to warn. v86's snapshot keeps /mnt, so it never asks.
+      VM.onWrite(() => { this.pending = true; });
+      addEventListener('beforeunload', e => {
+        if (!this.pending || VM.engine !== 'unkernel' || !Workspace.open) return;
+        e.preventDefault();
+        e.returnValue = '';
+      });
     }
     this.every = seconds;
     clearInterval(this.timer); this.timer = null;
@@ -813,7 +823,7 @@ const Sync = {
   // only files that are safe to move; anything conflicting is left for the
   // diff view. Sets VM.suppress so the folder -> VM direction cannot echo.
   async flushFromVM() {
-    if (VM.state !== 'ready' || !Workspace.open) return;
+    if (VM.state !== 'ready' || !Workspace.open) { this.pending = false; return; }
     // A write that settles while a flush runs is not dropped: that flush may
     // have read the file before the write, so one more runs after it.
     if (this.busy) { this._again = true; return; }
@@ -836,6 +846,7 @@ const Sync = {
     finally {
       this.busy = false;
       if (this._again) { this._again = false; this.flushFromVM(); }
+      else this.pending = false;
     }
   },
   _again: false,

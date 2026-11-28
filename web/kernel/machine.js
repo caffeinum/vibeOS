@@ -924,6 +924,9 @@ const UNKERNEL = {
   distro: 'alpine.erofs',
   memoryMiB: 256,
   routeWaitMs: 10000,
+  // /mnt does not survive a reload here, so a guest write is flushed to the
+  // workspace sooner than v86's 800 ms (whose snapshot keeps /mnt anyway).
+  settleMs: 250,
   // The image's /etc/apk/repositories names main only (measured, 3.24), and
   // ffmpeg and most of what an agent installs live in community; the v86
   // Alpine has both. Added once: the root file system persists.
@@ -1046,6 +1049,10 @@ const Unkernel = {
       const apk = await kernel.exec('sh', ['-c', UNKERNEL.apkSetup], { user: 'root' });
       if (apk.exitCode !== 0) console.warn('unkernel: could not add the community repository:', apk.stderr.trim());
       if (ws) await this.waitRoute(V, kernel);
+      // /mnt is the workspace's copy before the machine is 'ready': an agent's
+      // first `ls /mnt` used to find it empty for the seconds the first
+      // Sync.auto took (beads-tavc.66.7). Host writes, so nothing echoes.
+      await this.fillMnt();
       V.hookWrites();
       V.ttyState = 'ready';
       V.ttyMs = 0;
@@ -1121,6 +1128,14 @@ const Unkernel = {
   },
   interrupt() {
     for (const ac of this.running) { ac.why = 'interrupt'; ac.abort(); }
+  },
+  async fillMnt() {
+    if (typeof Workspace === 'undefined' || !Workspace.open || !this.fs) return;
+    for (const f of await Workspace.listAll()) {
+      if (!f.mirrored) continue;
+      try { this.fs.writeFile(this.mntPath(f.name), await Workspace.readAny(f.name)); }
+      catch (e) { window.__vibeosErrors?.note?.('unkernel: /mnt/' + f.name + ' could not be filled from the workspace: ' + e.message, 'sync'); }
+    }
   },
   // /mnt, host side. Paths are relative to the mount, as v86's 9p takes them.
   mntPath(path) {
@@ -1947,7 +1962,7 @@ const VM = {
     // to a specific file cannot afford the 800ms debounce meant for syncing.
     this._writeListeners.forEach(f => { try { f(); } catch {} });
     clearTimeout(this._flush);
-    this._flush = setTimeout(() => this._writeSettled.forEach(f => { try { f(); } catch {} }), 800);
+    this._flush = setTimeout(() => this._writeSettled.forEach(f => { try { f(); } catch {} }), Unkernel.on ? UNKERNEL.settleMs : 800);
   },
 
   hookWrites() {
