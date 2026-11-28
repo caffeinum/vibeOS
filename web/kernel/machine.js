@@ -917,6 +917,10 @@ const UNKERNEL = {
   distro: 'alpine.erofs',
   memoryMiB: 256,
   routeWaitMs: 10000,
+  // The image's /etc/apk/repositories names main only (measured, 3.24), and
+  // ffmpeg and most of what an agent installs live in community; the v86
+  // Alpine has both. Added once: the root file system persists.
+  apkSetup: "f=/etc/apk/repositories; grep -q '/community$' $f || sed -n 's#/main$#/community#p' $f >> $f",
   diskName: 'vibeos-kwdata',      // IndexedDB "kwdisk:vibeos-kwdata-v1"
   diskLock: 'vibeos-unkernel-disk',
 };
@@ -1032,6 +1036,8 @@ const Unkernel = {
       const probe = await kernel.exec('uname', ['-m'], { user: 'root' });
       if (probe.exitCode !== 0) throw new Error('uname -m in the guest exited ' + probe.exitCode + ': ' + probe.stderr.trim());
       this.arch = probe.stdout.trim();
+      const apk = await kernel.exec('sh', ['-c', UNKERNEL.apkSetup], { user: 'root' });
+      if (apk.exitCode !== 0) console.warn('unkernel: could not add the community repository:', apk.stderr.trim());
       if (ws) await this.waitRoute(V, kernel);
       V.hookWrites();
       V.ttyState = 'ready';
