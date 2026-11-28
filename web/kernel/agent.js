@@ -20,6 +20,14 @@ function historyWindow(history) {
   return turns;
 }
 
+// Our own hops away (sign-up, checkout): a guest write still on its way to
+// the workspace is saved first, bounded at 5 s (Sync.drain). On unkernel /mnt
+// does not survive leaving the page, and the hop to checkout is the worst
+// moment to lose one (beads-tavc.66.7).
+function leaveFor(url) {
+  return Promise.resolve(typeof Sync !== 'undefined' && Sync.drain()).catch(() => {}).then(() => { location.href = url; });
+}
+
 /* A vibeOS account (Hexclave, served by the Next app — never in this tree).
    Who is signed in comes from /api/hosted (Hosted below); the connect card's
    Get 500 free credits is the sign-up door. /auth/sign-up runs the hosted
@@ -55,7 +63,7 @@ const Account = {
     if (!Chat.running) window.__vibeosIntentionalUnload = true;
     let left = false;
     addEventListener('pagehide', () => { left = true; }, { once: true });
-    location.href = this.SIGNUP;
+    leaveFor(this.SIGNUP);
     setTimeout(() => {
       if (left) return;
       window.__vibeosIntentionalUnload = false;
@@ -276,7 +284,7 @@ const Hosted = {
     });
     const j = await jsonOf(r, 'checkout');
     if (!r.ok || typeof j.url !== 'string') throw new Error(j.error || ('checkout answered ' + r.status));
-    location.href = j.url;
+    await leaveFor(j.url);
   },
   // The last 20 metered steps and the plan (/api/billing: no prompt or reply text, ever).
   async usage() {
@@ -623,7 +631,7 @@ const Paywall = {
         try { sessionStorage.setItem(this.AFTER_KEY, 'subscribe'); } catch {}
         // Our own hop: the leave-page guard must not ask (Account.trySignUp).
         if (!Chat.running) window.__vibeosIntentionalUnload = true;
-        location.href = this.SIGNUP;
+        leaveFor(this.SIGNUP);
         return;
       }
       try { await Hosted.checkout('pro', from); }
