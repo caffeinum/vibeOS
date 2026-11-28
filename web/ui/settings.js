@@ -1,5 +1,32 @@
 /* ui/settings.js — every Settings tab. A ui module (see ui/windows.js). */
 
+// The GPL source offer next to an image's name (beads-tavc.67.2), in
+// vibeos-writer's words. BusyBox has no manifest yet, so no line.
+const SOURCES_COPY = {
+  line: 'Built from free software.',
+  link: 'Sources and licenses',
+  offer: "This machine's Linux kernel is licensed under GPL-2.0, and so are many of its packages. Sources and licenses lists every package in this image with its exact version, license and a link to its source code. For the GPL ones, we keep our own copy too.",
+};
+function sourcesLine(im, withOffer) {
+  const el = document.createElement('span');
+  el.className = 'tiny dimmer image-sources';
+  el.dataset.image = im.id;
+  const a = document.createElement('a');
+  a.href = im.sources;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = SOURCES_COPY.link;
+  el.append(SOURCES_COPY.line + ' ', a);
+  if (withOffer) {
+    const offer = document.createElement('span');
+    offer.className = 'image-sources-offer';
+    offer.style.display = 'block';
+    offer.textContent = SOURCES_COPY.offer;
+    el.append(offer);
+  }
+  return el;
+}
+
 // Switching images is a restart into a different streamed disk, not a
 // download; whatever was installed lives in memory and goes away with it.
 function imageSwitch() {
@@ -28,6 +55,13 @@ function imageSwitch() {
     retry.onclick = () => { retry.disabled = true; retry.textContent = 'restarting…'; VM.retryFallback(); };
     row.append(note, retry);
     box.prepend(row);
+  }
+  // The running image's line and the offer under "Running …", the others'
+  // line after their blurb.
+  if (IMAGES[current].sources) box.firstElementChild.after(sourcesLine(IMAGES[current], true));
+  for (const [id, im] of Object.entries(IMAGES)) {
+    if (!im.sources || id === current) continue;
+    box.querySelector('#img-' + id).parentNode.append(sourcesLine(im, false));
   }
   Object.keys(IMAGES).forEach(id => {
     box.querySelector('#img-' + id).onclick = async (e) => {

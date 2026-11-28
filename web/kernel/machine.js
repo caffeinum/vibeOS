@@ -312,10 +312,12 @@ const V86_ASSETS = BASE + 'v86/';
 // image-bases.js (loaded by index.html, not an OS file) overrides this when
 // the disks are served locally — the self-contained image. Absent, or absent
 // an entry, this is unchanged.
-const DEBIAN_BASE = window.__vibeosImageBases?.debian ?? 'https://d3je35hqch090t.cloudfront.net/debian-4/';
+const DEBIAN_CDN = 'https://d3je35hqch090t.cloudfront.net/debian-4/';
+const DEBIAN_BASE = window.__vibeosImageBases?.debian ?? DEBIAN_CDN;
 // A build in progress boots from public/alpine-dev/ (git-ignored; build.sh
 // copies its output there) by pointing this at new URL('../alpine-dev/', location.href).href.
-const ALPINE_BASE = window.__vibeosImageBases?.alpine ?? 'https://d3je35hqch090t.cloudfront.net/alpine-2/';
+const ALPINE_CDN = 'https://d3je35hqch090t.cloudfront.net/alpine-2/';
+const ALPINE_BASE = window.__vibeosImageBases?.alpine ?? ALPINE_CDN;
 const IMAGES = {
   alpine: {
     id: 'alpine', label: 'Alpine', blurb: 'streamed 91 MB disk, apk works, usually 20-30 s to a shell — longer on a busy machine',
@@ -330,6 +332,10 @@ const IMAGES = {
     bootInstructions: 2.7e9, typicalSeconds: 20,
     preflight: ALPINE_BASE + 'bzImage',
     warm: ALPINE_BASE + 'boot.txt',
+    // The GPL source offer (beads-tavc.67.2): every package in this build with
+    // its version, license and source. From the CDN prefix of the build, even
+    // when a container serves the disk itself.
+    sources: ALPINE_CDN + 'SOURCES.txt',
     config: () => ({
       bzimage: { url: ALPINE_BASE + 'bzImage' },
       initrd:  { url: ALPINE_BASE + 'initrd' },
@@ -388,6 +394,7 @@ const IMAGES = {
     bootInstructions: 1.27e10, typicalSeconds: 80,
     preflight: DEBIAN_BASE + 'bzImage',
     warm: DEBIAN_BASE + 'boot.txt',
+    sources: DEBIAN_CDN + 'SOURCES.txt',
     config: () => ({
       bzimage: { url: DEBIAN_BASE + 'bzImage' },
       initrd:  { url: DEBIAN_BASE + 'initrd' },
