@@ -856,12 +856,22 @@ const Sync = {
   // Our own reloads call this first: run the flush a pending guest write is
   // waiting for, and wait for any running one, bounded so a stuck read can
   // never hold the reload (beads-tavc.66.7).
+  // The bound is a race against the whole drain, not a check between steps:
+  // a flush that never returns (a hung 9p read, an OPFS write that stalls)
+  // used to hold the reload, the sign-up hop and the checkout hop forever
+  // (beads-tavc.66.7.1). The flush keeps running after the race is lost.
   async drain(maxMs = 5000) {
     const until = Date.now() + maxMs;
-    while ((this.pending || this.busy) && Date.now() < until) {
-      if (!this.busy) await this.flushFromVM();
-      else await new Promise(r => setTimeout(r, 50));
-    }
+    const loop = (async () => {
+      while ((this.pending || this.busy) && Date.now() < until) {
+        if (!this.busy) await this.flushFromVM();
+        else await new Promise(r => setTimeout(r, 50));
+      }
+    })().catch(() => {});
+    let timer = 0;
+    const bound = new Promise(r => { timer = setTimeout(r, maxMs); });
+    try { await Promise.race([loop, bound]); }
+    finally { clearTimeout(timer); }
     return !this.pending;
   },
 
