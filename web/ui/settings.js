@@ -1029,7 +1029,7 @@ export function SyncApp(body, win) {
       tr.firstElementChild.textContent = r.name;   // a VM filename, so never markup
       const btn = tr.querySelector('button');
       if (btn) btn.onclick = async () => {
-        try { r.state === 'pull' ? await Sync.pull(r.name) : await Sync.push(r.name); await paint(); }
+        try { r.state === 'pull' ? await Sync.pullOne(r.name) : await Sync.pushOne(r.name); await paint(); }
         catch (e) { msg.textContent = r.name + ': ' + e.message; }
       };
       tb.appendChild(tr);
@@ -1065,7 +1065,7 @@ export function SyncApp(body, win) {
     const failed = [];
     for (const r of d.rows) {
       if (r.state !== state) continue;
-      try { await (state === 'pull' ? Sync.pull(r.name) : Sync.push(r.name)); }
+      try { await (state === 'pull' ? Sync.pullOne(r.name) : Sync.pushOne(r.name)); }
       catch (e) { failed.push(r.name + ': ' + e.message); }
     }
     await paintDiff();

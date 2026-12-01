@@ -730,11 +730,32 @@ const Sync = {
   // and the workspace kept the older bytes. On unkernel that older copy is
   // the one a reload brings back and Download hands out.
   _chain: Promise.resolve(),
-  serial(fn) {
-    const run = this._chain.then(fn, fn);
+  // A watchdog per op (beads-tavc.66.8.1): one that never settles (a hung 9p
+  // read, a stalled OPFS write) would hold every later sync for the life of
+  // the tab. After OP_MAX_MS the chain moves on, the op is named in the
+  // page's error log, and it is marked abandoned: push and pull check that
+  // before they write, so a late op cannot overwrite a newer copy.
+  OP_MAX_MS: 30000,
+  serial(fn, label = 'a sync', maxMs = this.OP_MAX_MS) {
+    const run = this._chain.then(() => this._watch(fn, label, maxMs));
     this._chain = run.catch(() => {});
     return run;
   },
+  _watch(fn, label, maxMs) {
+    const op = { label, abandoned: false };
+    let timer = 0;
+    const bound = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        op.abandoned = true;
+        window.__vibeosErrors?.note?.(`Sync: ${label} did not finish in ${maxMs / 1000}s; later syncs go on without it`, 'sync');
+        reject(new Error(`${label} did not finish in ${maxMs / 1000}s`));
+      }, maxMs);
+    });
+    return Promise.race([Promise.resolve().then(() => fn(op)), bound]).finally(() => clearTimeout(timer));
+  },
+  // The pane's buttons, one file each, in the same queue.
+  pullOne(name) { return this.serial(op => this.pull(name, op), 'pull ' + name); },
+  pushOne(name) { return this.serial(op => this.push(name, op), 'push ' + name); },
   fingerprint(bytes) {
     let h = 0x811c9dc5;
     for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
@@ -844,20 +865,20 @@ const Sync = {
     this.busy = true;
     this._again = false;
     try {
-      await this.serial(async () => {
+      await this.serial(async op => {
         const d = await this.diff();
         if (d.error) return;
         let moved = 0;
         for (const r of d.rows) {
           if (r.state !== 'pull') continue;
-          try { await this.pull(r.name); moved++; }
+          try { await this.pull(r.name, op); moved++; }
           catch (e) { window.__vibeosErrors.note('Sync could not pull ' + r.name + ': ' + e.message, 'sync'); }
         }
         if (moved) {
           this.last = { at: new Date(), moved, conflicts: d.rows.filter(x => x.state === 'differs').length, live: true };
           this.watchers.forEach(f => f());
         }
-      });
+      }, 'a flush of guest writes');
     } catch { /* never let a flush failure wedge the hook */ }
     finally {
       this.busy = false;
@@ -888,23 +909,30 @@ const Sync = {
     return !this.pending;
   },
 
-  async push(name) {
+  // `op` is the queue's op (Sync.serial): an op the watchdog gave up on does
+  // not write what it read, since a newer op may have moved the file since.
+  async push(name, op) {
     const bytes = await Workspace.readAny(name);
+    if (op?.abandoned) return this._late('push', name, op);
     await VM.writeQuietly(name, bytes);
     this.pulled.delete(name);
   },
-  async pull(name) {
+  async pull(name, op) {
     let bytes;
     try { bytes = await VM.readFile(name); }
     catch (e) { throw new Error('/mnt/' + name + ' could not be read from the machine: ' + e.message); }
+    if (op?.abandoned) return this._late('pull', name, op);
     await Workspace.writeAny(name, bytes);
     this.pulled.set(name, this.fingerprint(bytes));
+  },
+  _late(dir, name, op) {
+    window.__vibeosErrors?.note?.(`Sync: ${op.label} came back after its watchdog; its ${dir} of ${name} was not written`, 'sync');
   },
 
   // Auto mode moves only the unambiguous ones. Anything that changed on both
   // sides is left alone and stays visible as a conflict.
-  auto() { return this.serial(() => this._auto()); },
-  async _auto() {
+  auto() { return this.serial(op => this._auto(op), 'Sync.auto'); },
+  async _auto(op) {
     const d = await this.diff();
     if (d.error) return d;
     // One file that cannot move is that file's failure, not the run's: the
@@ -916,7 +944,7 @@ const Sync = {
     for (const r of d.rows) {
       const dir = r.state === 'push' || r.state === 'stale' ? 'push' : r.state === 'pull' ? 'pull' : null;
       if (!dir) continue;
-      try { await this[dir](r.name); moved++; }
+      try { await this[dir](r.name, op); moved++; }
       catch (e) {
         failed.push({ name: r.name, error: e.message });
         window.__vibeosErrors.note('Sync could not ' + dir + ' ' + r.name + ': ' + e.message, 'sync');
