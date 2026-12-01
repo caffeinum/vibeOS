@@ -378,6 +378,8 @@ const IMAGES = {
     // linux4.iso ran 502 M.
     bootInstructions: 3.64e8, typicalSeconds: 10,
     sources: BUSYBOX_CDN + 'SOURCES.txt',
+    // Snapshots carry it, and only one of this build restores (Snapshots.header).
+    build: 'vibeos-busybox-1',
     config: () => ({ cdrom: { url: V86_ASSETS + 'vibeos-busybox-1.iso' } }),
     dhcp: 'udhcpc -i eth0 -n -q 2>&1 | tail -1',
     ip: "ifconfig eth0 | grep -o 'inet addr:[0-9.]*' | cut -d: -f2",
@@ -515,7 +517,7 @@ const Snapshots = {
     const st = await Workspace.statPath(this.path(image), store.root);
     if (!st) return null;
     const info = { image, bytes: st.size, rawBytes: null, savedAt: null, where: store.where, corrupt: '' };
-    const head = this.header(new Uint8Array(await st.file.slice(0, 10).arrayBuffer()), st.size);
+    const head = this.header(new Uint8Array(await st.file.slice(0, 256).arrayBuffer()), st.size, image);
     if (head.corrupt) info.corrupt = head.corrupt;
     else {
       info.rawBytes = new DataView(await st.file.slice(-4).arrayBuffer()).getUint32(0, true);
@@ -527,17 +529,39 @@ const Snapshots = {
   // One verdict on the first bytes for stat and read alike: a file read()
   // would take that stat() calls unusable is a machine restored without a
   // time, and every disk file would then read as newer than it.
-  header(head, size) {
+  //
+  // An image that names its build (IMAGES[].build) writes it into the gzip
+  // header's FNAME field, and only a snapshot of that build is usable: the
+  // snapshot is the whole RAM, kernel and initramfs included, so a BusyBox
+  // machine saved from linux4.iso restored onto vibeos-busybox-1.iso kept
+  // running the old kernel and userland under the new image's name and
+  // source offer (measured, beads-tavc.67.1). Unusable means what it does for
+  // any refused snapshot: the boot discards it and cold-boots, and the
+  // Machine tab says why and offers Forget.
+  header(head, size, image) {
     if (size === 0) return { corrupt: 'the snapshot file is empty (0 bytes)' };
     if (size < 18 || head[0] !== 0x1f || head[1] !== 0x8b) return { corrupt: `the snapshot file is not what this desktop writes (${size} bytes, no gzip header)` };
     const takenAt = new DataView(head.buffer, head.byteOffset).getUint32(4, true) * 1000;
     if (!takenAt) return { corrupt: 'the snapshot does not say when it was taken (written by an older desktop), so a disk edit since could not be told from a file it holds' };
+    const want = IMAGES[image] && IMAGES[image].build;
+    if (want) {
+      const build = this.build(head);
+      if (build !== want) return { corrupt: `the snapshot is of ${build ? 'build ' + build : 'an older build of this image'}, and this page boots ${want}: the saved machine carries its own kernel, so it can't run on this one` };
+    }
     return { takenAt };
+  },
+
+  // The gzip FNAME field (FLG bit 3: a NUL-terminated name after the
+  // 10-byte header), or null when the file has none.
+  build(head) {
+    if (!(head[3] & 0x08)) return null;
+    const end = head.indexOf(0, 10);
+    return end > 10 ? new TextDecoder().decode(head.subarray(10, end)) : null;
   },
 
   async read(image, store) {
     const gz = await Workspace.readBytesPath(this.path(image), store.root);
-    const head = this.header(gz.subarray(0, 10), gz.length);
+    const head = this.header(gz.subarray(0, 256), gz.length, image);
     if (head.corrupt) throw new Error(head.corrupt);
     const stream = new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'));
     return new Response(stream).arrayBuffer();
@@ -546,9 +570,17 @@ const Snapshots = {
   async write(image, state, store, takenAt) {
     if (!Number.isInteger(takenAt) || takenAt <= 0) throw new Error('a snapshot must say when it was taken');
     const stream = new Blob([state]).stream().pipeThrough(new CompressionStream('gzip'));
-    const gz = new Uint8Array(await new Response(stream).arrayBuffer());
+    let gz = new Uint8Array(await new Response(stream).arrayBuffer());
     const seconds = Math.floor(takenAt / 1000);
     new DataView(gz.buffer, gz.byteOffset, gz.byteLength).setUint32(4, seconds, true);
+    const build = IMAGES[image] && IMAGES[image].build;
+    if (build) {
+      if (gz[3] & 0x1e) throw new Error('the compressor wrote optional gzip header fields; the snapshot cannot carry its build');
+      const name = new TextEncoder().encode(build + '\0');
+      const tagged = new Uint8Array(gz.length + name.length);
+      tagged.set(gz.subarray(0, 10)); tagged[3] |= 0x08; tagged.set(name, 10); tagged.set(gz.subarray(10), 10 + name.length);
+      gz = tagged;
+    }
     await Workspace.writeBytesPath(this.path(image), gz, store.root);
     return { image, bytes: gz.length, rawBytes: state.byteLength, savedAt: seconds * 1000, where: store.where };
   },
