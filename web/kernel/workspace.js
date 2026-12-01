@@ -724,6 +724,17 @@ const Sync = {
   // that came back (beads-tavc.66.6).
   pulled: new Map(),
   pending: false,     // a guest write has not reached the workspace yet
+  // Every move (auto's and a flush's) runs through one queue (beads-tavc.66.8).
+  // They used to overlap: a pull that read a file early (empty, or half
+  // written) and wrote it slowly could land after a pull that read it whole,
+  // and the workspace kept the older bytes. On unkernel that older copy is
+  // the one a reload brings back and Download hands out.
+  _chain: Promise.resolve(),
+  serial(fn) {
+    const run = this._chain.then(fn, fn);
+    this._chain = run.catch(() => {});
+    return run;
+  },
   fingerprint(bytes) {
     let h = 0x811c9dc5;
     for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193) >>> 0; }
@@ -833,18 +844,20 @@ const Sync = {
     this.busy = true;
     this._again = false;
     try {
-      const d = await this.diff();
-      if (d.error) return;
-      let moved = 0;
-      for (const r of d.rows) {
-        if (r.state !== 'pull') continue;
-        try { await this.pull(r.name); moved++; }
-        catch (e) { window.__vibeosErrors.note('Sync could not pull ' + r.name + ': ' + e.message, 'sync'); }
-      }
-      if (moved) {
-        this.last = { at: new Date(), moved, conflicts: d.rows.filter(x => x.state === 'differs').length, live: true };
-        this.watchers.forEach(f => f());
-      }
+      await this.serial(async () => {
+        const d = await this.diff();
+        if (d.error) return;
+        let moved = 0;
+        for (const r of d.rows) {
+          if (r.state !== 'pull') continue;
+          try { await this.pull(r.name); moved++; }
+          catch (e) { window.__vibeosErrors.note('Sync could not pull ' + r.name + ': ' + e.message, 'sync'); }
+        }
+        if (moved) {
+          this.last = { at: new Date(), moved, conflicts: d.rows.filter(x => x.state === 'differs').length, live: true };
+          this.watchers.forEach(f => f());
+        }
+      });
     } catch { /* never let a flush failure wedge the hook */ }
     finally {
       this.busy = false;
@@ -890,7 +903,8 @@ const Sync = {
 
   // Auto mode moves only the unambiguous ones. Anything that changed on both
   // sides is left alone and stays visible as a conflict.
-  async auto() {
+  auto() { return this.serial(() => this._auto()); },
+  async _auto() {
     const d = await this.diff();
     if (d.error) return d;
     // One file that cannot move is that file's failure, not the run's: the
