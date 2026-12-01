@@ -24,9 +24,23 @@ function historyWindow(history) {
 // the workspace is saved first, bounded at 5 s (Sync.drain). On unkernel /mnt
 // does not survive leaving the page, and the hop to checkout is the worst
 // moment to lose one (beads-tavc.66.7).
+// The trip is ours, so the leave-page guard must not ask about it: on the way
+// to checkout with a conversation on screen it asked "Leave site?" in front of
+// Stripe, and a dismiss kept the person on /app (beads-tavc.16.47). A turn
+// still running keeps the question. Still on this page 10 s later, something
+// else stopped the navigation, and the guard is armed again.
 function leaveFor(url) {
-  return Promise.resolve(typeof Sync !== 'undefined' && Sync.drain()).catch(() => {}).then(() => { location.href = url; });
+  return Promise.resolve(typeof Sync !== 'undefined' && Sync.drain()).catch(() => {}).then(() => {
+    if (!Chat.running) {
+      window.__vibeosIntentionalUnload = true;
+      let left = false;
+      addEventListener('pagehide', () => { left = true; }, { once: true });
+      setTimeout(() => { if (!left) window.__vibeosIntentionalUnload = false; }, LEAVE_REARM_MS);
+    }
+    location.href = url;
+  });
 }
+const LEAVE_REARM_MS = 10000;
 
 /* A vibeOS account (Hexclave, served by the Next app — never in this tree).
    Who is signed in comes from /api/hosted (Hosted below); the connect card's
