@@ -317,6 +317,9 @@ const DEBIAN_BASE = window.__vibeosImageBases?.debian ?? DEBIAN_CDN;
 // A build in progress boots from public/alpine-dev/ (git-ignored; build.sh
 // copies its output there) by pointing this at new URL('../alpine-dev/', location.href).href.
 const ALPINE_CDN = 'https://d3je35hqch090t.cloudfront.net/alpine-2/';
+// The BusyBox ISO is bundled (v86/, the CDN-down fallback); its source
+// manifest and the ISO's canonical copy live under this CDN prefix.
+const BUSYBOX_CDN = 'https://d3je35hqch090t.cloudfront.net/busybox-1/';
 const ALPINE_BASE = window.__vibeosImageBases?.alpine ?? ALPINE_CDN;
 const IMAGES = {
   alpine: {
@@ -364,14 +367,22 @@ const IMAGES = {
     shellLine: VibeOSTools.SHELL_LINES.alpine,
   },
   busybox: {
-    id: 'busybox', label: 'BusyBox', blurb: 'tiny: bundled 7 MB ISO, boots in about 10 s, no package manager',
+    id: 'busybox', label: 'BusyBox', blurb: 'tiny: bundled 5 MB ISO, boots in about 10 s, no package manager',
     memoryMB: 64, bootTimeoutMs: 120000,
-    bootInstructions: 5.0e8, typicalSeconds: 10,
-    config: () => ({ cdrom: { url: V86_ASSETS + 'linux4.iso' } }),
+    // Our own build since beads-tavc.67.1 (vibeos-landing scripts/busybox:
+    // Buildroot 2026.02.3, Linux 6.18.7, BusyBox 1.37.0), replacing v86
+    // upstream's linux4.iso, which ships no source. linux4.iso stays in v86/
+    // for a tab still running the old page.
+    // 363.8, 364.5 and 364.4 M instructions to the prompt over three cold
+    // ?safe=1 boots (2026-12-01, VM.emu's counter at 'ready', 4.2-4.7 s wall);
+    // linux4.iso ran 502 M.
+    bootInstructions: 3.64e8, typicalSeconds: 10,
+    sources: BUSYBOX_CDN + 'SOURCES.txt',
+    config: () => ({ cdrom: { url: V86_ASSETS + 'vibeos-busybox-1.iso' } }),
     dhcp: 'udhcpc -i eth0 -n -q 2>&1 | tail -1',
     ip: "ifconfig eth0 | grep -o 'inet addr:[0-9.]*' | cut -d: -f2",
     netReset: 'ifconfig eth0 down; ifconfig eth0 up',
-    // linux4.iso boots with lo DOWN (measured: `ifconfig lo` shows no UP flag
+    // linux4.iso booted with lo DOWN (measured: `ifconfig lo` shows no UP flag
     // and a connect to 127.0.0.1 hangs until the timeout instead of being
     // refused), so nothing on localhost — a dev server, the Browser — works
     // until someone brings it up. Debian's systemd does this itself.
