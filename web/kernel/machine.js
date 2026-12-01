@@ -1179,7 +1179,11 @@ const Unkernel = {
     // Only the guest's changes arrive here; the host's own writes do not.
     this._mntOff = this.fs.onChange(c => {
       const rootName = p => { const m = /^\/([^/]+)$/.exec(p || ''); return m ? m[1] : null; };
-      V._guestWrote(rootName(c.type === 'rename' ? c.to : c.path));
+      // MemoryFs reports the guest's changes only, never the host's, so
+      // VM.suppress (set for a host write in flight) must not drop them:
+      // during the boot's SystemMirror populate it swallowed real guest writes,
+      // which then had no flush and no leave-page warning.
+      V._guestWrote(rootName(c.type === 'rename' ? c.to : c.path), true);
     });
   },
   // The same handle VM.tty gives on v86, over a pty of unkernel's own: one
@@ -1955,8 +1959,11 @@ const VM = {
   // directory-watch API, so that direction still polls.
   // Kept for the boot path to call; the listeners decide what a write means.
   // A write the guest made under /mnt, by root name (null: not at the root).
-  _guestWrote(name) {
-    if (this.suppress) return;          // don't echo our own folder -> VM pushes
+  // `guestOnly`: the caller already knows the write was the guest's (unkernel's
+  // MemoryFs reports guest changes only), so a host write in flight at the
+  // same moment (VM.suppress) must not swallow it (beads-tavc.66.8.1).
+  _guestWrote(name, guestOnly = false) {
+    if (this.suppress && !guestOnly) return;   // don't echo our own folder -> VM pushes
     if (name) this._written.add(name);
     // Listeners first and unconditionally: a subscriber that wants to react
     // to a specific file cannot afford the 800ms debounce meant for syncing.
