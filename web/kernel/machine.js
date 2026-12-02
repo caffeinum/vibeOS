@@ -96,6 +96,7 @@ function track(name, data, hexOnly) {
   try {
     if (data && ERROR_TEXT.has(name)) { data = { ...data }; delete data[ERROR_TEXT.get(name)]; }
     if (BootArm.EVENTS.has(name) && BootArm.arm) data = { ...data, arm: BootArm.arm };
+    if (EngineArm.EVENTS.has(name) && EngineArm.arm) data = { ...data, engine: EngineArm.arm };
     if (DeviceStamp.EVENTS.has(name) && DeviceStamp.id) data = { ...data, ds: DeviceStamp.id };
     const evt = { name };
     if (data) evt.data = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)]));
@@ -147,6 +148,45 @@ const BootArm = {
   _arm: undefined,
   get arm() {
     if (this._arm === undefined) this._arm = HexEvents.hosted() ? 'b' : null;
+    return this._arm;
+  },
+};
+
+// The engine experiment (beads-tavc.70, pm's G0 spec): does a machine that is
+// ready in under a second, where ffmpeg and node jobs finish, raise the share
+// of devices whose agent does work? One draw per browser, 50/50, kept in
+// localStorage like the boot arm was, only on the hosted page, vibeos.sh (the
+// mirror, the image and previews never draw and stay on v86) and only on a browser's first visit:
+// a returning device keeps the machine it has (its v86 snapshot, its apt
+// installs) and is not in the experiment. `engine` rides app_open, vm_ready
+// and agent_did as the arm drawn, a value we set. ?engine=unkernel|v86 still
+// picks the engine for that page and leaves the arm alone. Team devices are
+// left out at read time (scripts/team-devices.json). Storage that throws:
+// no arm and v86. LIVE stays false until tavc.58's read closes (12-05, or
+// 12-12 if pooled): the engine split changes returns, the keep card's metric.
+const EngineArm = {
+  LIVE: false,
+  KEY: 'vibeos-engine-arm',
+  ARMS: ['v86', 'unkernel'],
+  HOSTS: ['vibeos.sh', 'www.vibeos.sh'],
+  EVENTS: new Set(['app_open', 'vm_ready', 'agent_did']),
+  _arm: undefined,
+  get arm() {
+    if (this._arm !== undefined) return this._arm;
+    this._arm = null;
+    // vibeos.sh by name: this runs before the insights script has loaded, so
+    // HexEvents.hosted() cannot yet tell a mirror that kept the tag apart.
+    if (!this.LIVE || !this.HOSTS.includes(location.hostname) || !HexEvents.hosted()) return null;
+    try {
+      let a = localStorage.getItem(this.KEY);
+      if (!this.ARMS.includes(a)) {
+        if (a !== null) console.warn('engine arm: ' + this.KEY + ' holds ' + String(a).slice(0, 40) + ', not an arm; left out');
+        if (a !== null || localStorage.getItem('vibeos-first-seen') !== null) return null;
+        a = this.ARMS[crypto.getRandomValues(new Uint8Array(1))[0] & 1];
+        localStorage.setItem(this.KEY, a);
+      }
+      this._arm = a;
+    } catch {}
     return this._arm;
   },
 };
@@ -978,7 +1018,15 @@ const UNKERNEL = {
   diskLock: 'vibeos-unkernel-disk',
 };
 const Unkernel = {
-  on: (() => { try { return new URLSearchParams(location.search).get('engine') === 'unkernel'; } catch { return false; } })(),
+  // ?engine= picks for this page; otherwise the engine experiment's arm (off
+  // until EngineArm.LIVE).
+  on: (() => {
+    let q = null;
+    try { q = new URLSearchParams(location.search).get('engine'); } catch {}
+    if (q === 'unkernel') return true;
+    if (q === 'v86') return false;
+    return EngineArm.arm === 'unkernel';
+  })(),
   mod: null,
   vm: null,
   arch: '',
@@ -1100,10 +1148,15 @@ const Unkernel = {
       V.ttyState = 'ready';
       V.ttyMs = 0;
       V.bootMs = Date.now() - V.bootStarted;
+      V.bootSeconds = V.bootMs / 1000;
       V.set('ready');
+      // v86's boot sends this; unkernel's did not, and the engine experiment's
+      // guardrail (beads-tavc.70) is vm_ready per app_open in the unkernel arm.
+      track('vm_ready', { seconds: Math.round(V.bootSeconds), image: V.bootedImage, restored: V.restored, hidden_ms: Hidden.total() - V.bootHiddenFrom });
     } catch (e) {
       if (seq !== V._bootSeq) return;
       console.error('unkernel boot failed:', e);
+      track('vm_failed', { image: V.bootedImage, seconds: Math.round((Date.now() - V.bootStarted) / 1000) });
       if (V.net === 'connecting') V.net = 'no lease';
       V.set('failed', e.message);
     }
