@@ -1148,10 +1148,15 @@ const Unkernel = {
       V.ttyState = 'ready';
       V.ttyMs = 0;
       V.bootMs = Date.now() - V.bootStarted;
+      V.bootSeconds = V.bootMs / 1000;
       V.set('ready');
+      // v86's boot sends this; unkernel's did not, and the engine experiment's
+      // guardrail (beads-tavc.70) is vm_ready per app_open in the unkernel arm.
+      track('vm_ready', { seconds: Math.round(V.bootSeconds), image: V.bootedImage, restored: V.restored, hidden_ms: Hidden.total() - V.bootHiddenFrom });
     } catch (e) {
       if (seq !== V._bootSeq) return;
       console.error('unkernel boot failed:', e);
+      track('vm_failed', { image: V.bootedImage, seconds: Math.round((Date.now() - V.bootStarted) / 1000) });
       if (V.net === 'connecting') V.net = 'no lease';
       V.set('failed', e.message);
     }
