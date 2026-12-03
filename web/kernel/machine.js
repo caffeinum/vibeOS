@@ -359,7 +359,7 @@ const DEBIAN_BASE = window.__vibeosImageBases?.debian ?? DEBIAN_CDN;
 const ALPINE_CDN = 'https://d3je35hqch090t.cloudfront.net/alpine-2/';
 // The BusyBox ISO is bundled (v86/, the CDN-down fallback); its source
 // manifest and the ISO's canonical copy live under this CDN prefix.
-const BUSYBOX_CDN = 'https://d3je35hqch090t.cloudfront.net/busybox-1/';
+const BUSYBOX_CDN = 'https://d3je35hqch090t.cloudfront.net/busybox-2/';
 const ALPINE_BASE = window.__vibeosImageBases?.alpine ?? ALPINE_CDN;
 const IMAGES = {
   alpine: {
@@ -413,14 +413,17 @@ const IMAGES = {
     // Buildroot 2026.02.3, Linux 6.18.7, BusyBox 1.37.0), replacing v86
     // upstream's linux4.iso, which ships no source. linux4.iso stays in v86/
     // for a tab still running the old page.
-    // 363.8, 364.5 and 364.4 M instructions to the prompt over three cold
-    // ?safe=1 boots (2026-12-01, VM.emu's counter at 'ready', 4.2-4.7 s wall);
-    // linux4.iso ran 502 M.
+    // busybox-2 boots with tsc=reliable (beads-tavc.13.8): busybox-1's kernel
+    // marked v86's TSC unstable and ran on the PIT, which loses ticks, so its
+    // cold boots took 6-7 s and up to 19 s against linux4's 5-6 s.
+    // 364, 364 and 363 M instructions to the prompt over three cold boots
+    // (2026-12-02, VM.emu's counter at 'ready', 4.2-4.8 s wall, 11.6 s at 4x
+    // CPU throttle); linux4.iso ran 502 M.
     bootInstructions: 3.64e8, typicalSeconds: 10,
     sources: BUSYBOX_CDN + 'SOURCES.txt',
     // Snapshots carry it, and only one of this build restores (Snapshots.header).
-    build: 'vibeos-busybox-1',
-    config: () => ({ cdrom: { url: V86_ASSETS + 'vibeos-busybox-1.iso' } }),
+    build: 'vibeos-busybox-2',
+    config: () => ({ cdrom: { url: V86_ASSETS + 'vibeos-busybox-2.iso' } }),
     dhcp: 'udhcpc -i eth0 -n -q 2>&1 | tail -1',
     ip: "ifconfig eth0 | grep -o 'inet addr:[0-9.]*' | cut -d: -f2",
     netReset: 'ifconfig eth0 down; ifconfig eth0 up',
