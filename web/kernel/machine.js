@@ -414,11 +414,12 @@ const IMAGES = {
     // upstream's linux4.iso, which ships no source. linux4.iso stays in v86/
     // for a tab still running the old page.
     // busybox-2 boots with tsc=reliable (beads-tavc.13.8): busybox-1's kernel
-    // marked v86's TSC unstable and ran on the PIT, which loses ticks, so its
-    // cold boots took 6-7 s and up to 19 s against linux4's 5-6 s.
+    // marked v86's TSC unstable and ran on the PIT, which loses ticks, so the
+    // guest's clock lagged wall time. Boot time is unchanged: from memory both
+    // boot in 4.1-4.7 s (linux4 5.6-6.1 s); the ISO download from the page's
+    // host adds 2-3 s and is most of a cold boot's variance.
     // 364, 364 and 363 M instructions to the prompt over three cold boots
-    // (2026-12-02, VM.emu's counter at 'ready', 4.2-4.8 s wall, 11.6 s at 4x
-    // CPU throttle); linux4.iso ran 502 M.
+    // (2026-12-02, VM.emu's counter at 'ready'); linux4.iso ran 502 M.
     bootInstructions: 3.64e8, typicalSeconds: 10,
     sources: BUSYBOX_CDN + 'SOURCES.txt',
     // Snapshots carry it, and only one of this build restores (Snapshots.header).
