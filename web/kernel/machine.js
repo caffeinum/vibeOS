@@ -942,6 +942,24 @@ class RelaySocket {
   }
 }
 
+// How long a boot's disk download took (beads-tavc.13.7.1). BusyBox's cdrom is
+// not async: v86 fetches the whole ISO before the CPU runs, so the download is
+// inside vm_ready's seconds, and slow busybox boots (10 of 22 at >= 15 s, most
+// in a visible tab) could not be told from a slow machine. Read from Resource
+// Timing, no v86 hook. The buffer is raised from 250 because alpine's chunk
+// fetches can fill it before a fallback boots busybox. Nothing for an image
+// without a cdrom, or when the entry is not there: absent, never a guess.
+try { performance.setResourceTimingBufferSize(2000); } catch {}
+function isoTiming(image, since) {
+  const url = image.config && image.config().cdrom && image.config().cdrom.url;
+  if (!url) return {};
+  const href = new URL(url, location.href).href;
+  const e = performance.getEntriesByName(href).filter(x => x.startTime >= since).pop();
+  if (!e || !e.responseEnd) return {};
+  // A cache hit transfers nothing; a revalidated one (304) only its headers.
+  return { iso_ms: Math.round(e.responseEnd - e.startTime), iso_cached: e.transferSize < e.encodedBodySize };
+}
+
 // How long this page has spent hidden (beads-tavc.13). A background tab gets
 // a sliver of the CPU, so a boot left behind another tab does not finish:
 // measured on prod, an alpine boot hidden 2 s after load was not ready after
@@ -1801,6 +1819,7 @@ const VM = {
     this.bootedImage = id;
     this.set('booting');
     this.bootStarted = Date.now();
+    this.bootPerf = performance.now();
     this.bootHiddenFrom = Hidden.total();
     this.store = null; this.storeError = ''; this.restored = false; this.restoredFrom = null;
     this.keptSnapshot = false; this.restoreError = ''; this.snapshotError = ''; this._written = new Set();
@@ -1881,7 +1900,8 @@ const VM = {
       // Announced once. A second set('ready') used to sit inside the relay
       // block below, and everything that runs on 'ready' ran twice.
       this.set('ready');
-      track('vm_ready', { seconds: Math.round(this.bootSeconds), image: this.bootedImage, restored: this.restored, hidden_ms: Hidden.total() - this.bootHiddenFrom });
+      // At the event guard's 8 properties with arm and engine: add one more and it is refused.
+      track('vm_ready', { seconds: Math.round(this.bootSeconds), image: this.bootedImage, restored: this.restored, hidden_ms: Hidden.total() - this.bootHiddenFrom, ...isoTiming(image, this.bootPerf) });
       // Not in boot's failure path: the machine is up whether or not lo came
       // up, and a timeout or a Terminal Ctrl-C landing on this exec used to
       // flip a ready machine to 'failed'.
