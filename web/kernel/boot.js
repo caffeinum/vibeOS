@@ -517,7 +517,10 @@ function markReadyWhileHidden() {
   // awaited, so booting after it left the VM at 'off' until the user dealt with
   // the modal — two slow things in series, with the desktop looking dead in
   // between. The VM needs no key, so it must not wait for one.
-  VM.available().then(ok => ok ? VM.boot() : VM.set('unavailable'));
+  // A probe that fails or does not answer (VM.available throws) goes to
+  // boot(), which probes again and turns it into a failed boot or a fallback
+  // with its event (beads-tavc.13.7.3), never a silent 'off'.
+  VM.available().then(ok => ok ? VM.boot() : VM.set('unavailable'), () => VM.boot());
   Sync.start();   // 60s by default; each tick no-ops until the VM and a folder exist
 
   // The ui comes up behind the key modal too: its files are fetched while
