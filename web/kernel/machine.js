@@ -96,18 +96,23 @@ function restoreFailure(message) {
 // lib/event-guard.ts MAX_PROPS, held equal by its test) refuses the WHOLE
 // event over it. vm_ready reached the old 8 with iso_ms (beads-tavc.13.7.2),
 // one more and it would have vanished from the funnel with nothing said. So
-// an event over the ceiling is sent with its first EVENT_MAX_PROPS
-// properties (its own come first, the arms after) and the rest are dropped
-// loudly: the console and the desktop's error log name the event and keys.
+// an event over the ceiling is still sent, and loses properties of its own,
+// never the ones track() adds: the experiment arms and the device stamp are
+// what an A/B read splits on, and a row without them counts quietly wrong.
+// What is dropped is named on the console and in the desktop's error log.
 const EVENT_MAX_PROPS = 12;
+const KEPT_PROPS = ['arm', 'engine', 'ds'];
 function capProps(name, data) {
   const entries = Object.entries(data);
   if (entries.length <= EVENT_MAX_PROPS) return data;
-  const dropped = entries.slice(EVENT_MAX_PROPS).map(([k]) => k);
+  const kept = entries.filter(([k]) => KEPT_PROPS.includes(k));
+  const own = entries.filter(([k]) => !KEPT_PROPS.includes(k));
+  const room = Math.max(0, EVENT_MAX_PROPS - kept.length);
+  const dropped = own.slice(room).map(([k]) => k);
   const msg = `analytics: ${name} has ${entries.length} properties, over the ${EVENT_MAX_PROPS} /api/events takes; sent without ${dropped.join(', ')}`;
   console.error(msg);
   try { if (typeof logError === 'function') logError(msg, 'track', false); } catch {}
-  return Object.fromEntries(entries.slice(0, EVENT_MAX_PROPS));
+  return Object.fromEntries([...own.slice(0, room), ...kept]);
 }
 function track(name, data, hexOnly) {
   try {
