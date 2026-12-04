@@ -338,6 +338,9 @@ function inodeType(mode) {
 // directory once rather than guessing.
 // BASE is defined by the loader in index.html.
 const V86_ASSETS = BASE + 'v86/';
+// How long a boot waits on one small request or storage call before calling
+// it failed (beads-tavc.13.7.3).
+const PROBE_MS = 15000;
 
 // Three machines. Alpine is the default: a 256 MB ext4 disk cut into 128 KB
 // zstd chunks (91 MB on the wire, fetched as the kernel touches them), apk
@@ -1475,10 +1478,43 @@ const VM = {
   // is a safety net for an odd path (e.g. a direct vm_exec before/without that).
   ensureBoot() { if (this.state === 'off') this.boot().catch(() => {}); },
 
+  // false when v86's files are not served here (a 404: 'unavailable', by
+  // design); throws when the request failed or did not answer in
+  // PROBE_MS. That one is a boot failure with an event, not 'unavailable':
+  // a HEAD here with no timeout hung a fallback that never said so
+  // (beads-tavc.13.7.3).
   async available() {
     if (Unkernel.on) return Unkernel.available();
-    try { return (await fetch(V86_ASSETS + 'libv86.js', { method: 'HEAD' })).ok; }
-    catch { return false; }
+    return (await fetch(V86_ASSETS + 'libv86.js', { method: 'HEAD', signal: AbortSignal.timeout(PROBE_MS) })).ok;
+  },
+
+  // Every boot ends in ready, failed or a fallback, and says which
+  // (beads-tavc.13.7.3). Before this, only coldBoot had a clock: a fetch or
+  // a storage call that never answered before it left the page booting, or
+  // 'off', with no event. The watchdog bounds each step before coldBoot at
+  // the image's bootTimeoutMs, and coldBoot restarts it, so the cold boot
+  // keeps its whole budget as before. Visible time only: a hidden tab stalls
+  // v86 (beads-tavc.13), and a boot left in a background tab is not sent
+  // into a fallback for that; it carries on when the tab comes back.
+  watchdog(image) {
+    let t0 = 0, h0 = 0, timer = 0;
+    const restart = () => { t0 = Date.now(); h0 = Hidden.total(); };
+    const over = () => (Date.now() - t0) - (Hidden.total() - h0) > image.bootTimeoutMs;
+    restart();
+    let what = 'the boot';
+    const expired = new Promise((_, rej) => {
+      timer = setInterval(() => {
+        if (!over()) return;
+        clearInterval(timer);
+        rej(Object.assign(new Error(`${what} did not finish within ${image.bootTimeoutMs / 1000} s`), { fallbackReason: 'timeout' }));
+      }, 500);
+    });
+    expired.catch(() => {});
+    return {
+      restart, over,
+      within(promise, step) { what = step; return Promise.race([promise, expired]); },
+      stop() { clearInterval(timer); },
+    };
   },
 
   // v86 owns the relay WebSocket internally and exposes no event for it, so
@@ -1716,7 +1752,8 @@ const VM = {
   },
 
   // Cold: run the kernel and wait for the shell prompt on the serial console.
-  async coldBoot(image) {
+  async coldBoot(image, watch) {
+    watch.restart();
     this.construct(image, true);
     let ran = 0, last = 0;
     const measure = () => {
@@ -1728,11 +1765,10 @@ const VM = {
     measure();
     try {
       await new Promise((res, rej) => {
-        const t0 = Date.now();
         const tick = setInterval(() => {
           if (/~[%#$] $/.test(this.serial) || /~[%#$] /.test(this.serial.slice(-40))) {
             clearInterval(tick); res();
-          } else if (Date.now() - t0 > image.bootTimeoutMs) {
+          } else if (watch.over()) {
             clearInterval(tick); rej(Object.assign(new Error('the VM never reached a shell prompt'), { fallbackReason: 'timeout' }));
           } else measure();
         }, 500);
@@ -1808,7 +1844,9 @@ const VM = {
   _execFrom: null,         // where the running exec's output starts in `serial`; the buffer is not trimmed under it
   async boot(imageId) {
     if (this.state === 'booting' || this.state === 'ready') return;
-    if (!(await this.available())) return this.set('unavailable');
+    let served;
+    try { served = await this.available(); } catch (e) { served = e; }
+    if (served === false) return this.set('unavailable');
     if (Unkernel.on) return Unkernel.boot(this);
     const id = imageId || this.image;
     if (!IMAGES[id]) throw new Error('unknown image: ' + id);
@@ -1828,8 +1866,10 @@ const VM = {
     clearTimeout(this._ttyTimer); this._ttyTimer = 0;
     this.route = false; this.netError = '';
     const seq = this._bootSeq;
+    const watch = this.watchdog(IMAGES[id]);
     try {
-      await loadScriptOnce(V86_ASSETS + 'libv86.js');
+      if (served !== true) throw Object.assign(new Error(`the machine's files did not answer (${V86_ASSETS}libv86.js): ${served.message}`), { fallbackReason: 'unreachable' });
+      await watch.within(loadScriptOnce(V86_ASSETS + 'libv86.js'), 'loading v86');
       this.watchRelay();
 
       this.screen = document.createElement('div');
@@ -1846,7 +1886,7 @@ const VM = {
       // v86 retries a missing disk forever; check the CDN once so a bad URL or
       // a blocked network fails in a second with a reason, not in six minutes.
       if (image.preflight) {
-        const ok = await fetch(image.preflight, { method: 'HEAD' }).then(r => r.ok, () => false);
+        const ok = await watch.within(fetch(image.preflight, { method: 'HEAD', signal: AbortSignal.timeout(PROBE_MS) }).then(r => r.ok, () => false), 'reaching the image');
         if (!ok) throw Object.assign(new Error(`${image.label} image is not reachable at ${image.preflight}`), { fallbackReason: 'unreachable' });
       }
       // v86 fetches a streamed disk one chunk at a time, when the kernel asks
@@ -1874,8 +1914,10 @@ const VM = {
       const b = window.__vibeosBoot || {};
       let snap = null;
       try {
-        this.store = await Snapshots.current();
-        snap = await Snapshots.stat(image.id, this.store);
+        // A storage call that never answers costs the snapshot, not the boot.
+        const capped = (p, step) => watch.within(Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${step} did not answer in ${PROBE_MS / 1000} s`)), PROBE_MS))]), step);
+        this.store = await capped(Snapshots.current(), 'opening browser storage');
+        snap = await capped(Snapshots.stat(image.id, this.store), 'reading the snapshot');
       } catch (e) {
         this.store = null;
         this.storeError = this.restoreError = 'could not look for a snapshot: ' + e.message;
@@ -1893,7 +1935,8 @@ const VM = {
           catch (e2) { this.restoreError += ' (and it could not be deleted: ' + e2.message + ')'; }
         }
       }
-      if (!this.restored) await this.coldBoot(image);
+      if (!this.restored) await this.coldBoot(image, watch);
+      watch.stop();
 
       this.hookWrites();
       this.bootSeconds = (Date.now() - this.bootStarted) / 1000;
@@ -1927,6 +1970,7 @@ const VM = {
         setTimeout(() => { if (this.ready() && this.bootedImage === image.id) this.snapshot('first boot').catch(() => {}); }, this.AUTO_SNAPSHOT_MS);
       }
     } catch (e) {
+      watch.stop();
       const seconds = Math.round((Date.now() - this.bootStarted) / 1000);
       const reachedReady = this.state === 'ready';
       const canFallBack = !reachedReady && !!e.fallbackReason && id !== 'busybox'
