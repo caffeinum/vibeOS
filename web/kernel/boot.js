@@ -371,6 +371,19 @@ function launchApp(app) { return UI.stable().launchApp(app); }
 function paintDock() { return UI.stable().paintDock(); }
 function openSettings(tab) { return UI.stable().openSettings(tab); }
 
+// A step before the machine and the ui start that never answered stalled
+// the whole desktop: nothing painted, no event (beads-tavc.13.7.4). Each
+// storage step is bounded here; when one runs out, the boot goes on without
+// it and the bar names it. The step may still finish later: a workspace that
+// mounts late simply appears. detectMode needs none: NativeProvider.probe
+// aborts its own request at 400 ms. Gen.probe bounds its own request.
+const STEP_MS = 15000;
+function bounded(step, promise) {
+  let timer;
+  const late = new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error(`${step} did not answer in ${STEP_MS / 1000} s`), { name: 'TimeoutError' })), STEP_MS); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 async function detectMode() {
   const native = await NativeProvider.probe();
   CAP = native ? NativeProvider : BrowserProvider;
@@ -503,15 +516,23 @@ function markReadyWhileHidden() {
   // the boot has to know where the workspace is to find one. This is a
   // handle lookup and a permission query — milliseconds, no gesture, and a
   // folder that needs re-granting is left pending exactly as before.
-  const wsState = await Workspace.restore();
+  let wsState;
+  try { wsState = await bounded('reopening your workspace (browser storage)', Workspace.restore()); }
+  catch (e) {
+    if (e.name !== 'TimeoutError') throw e;
+    wsState = 'timeout';
+    recoveryBar('Your saved workspace did not open, so this session started without it.', e.message);
+  }
   // No folder mounted yet: use private browser storage so the desktop, VM, and
   // agent work without a picker. A real folder is opt-in in Settings ›
   // Workspace. When a previous folder needs re-granting, mount OPFS for this
   // session only so idb still holds the handle for "Reopen last folder".
-  if (!Workspace.open && canStoreWorkspace) {
+  if (!Workspace.open && canStoreWorkspace && wsState !== 'timeout') {
     try {
-      await Workspace.mountPrivate({ remember: wsState !== 'needs-permission' });
-    } catch {}
+      await bounded('opening private browser storage', Workspace.mountPrivate({ remember: wsState !== 'needs-permission' }));
+    } catch (e) {
+      if (e.name === 'TimeoutError') recoveryBar('Private browser storage did not open, so files are not saved this session.', e.message);
+    }
   }
   // Start the machine BEFORE the key modal. It is an in-page overlay that is
   // awaited, so booting after it left the VM at 'off' until the user dealt with
