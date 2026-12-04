@@ -92,6 +92,23 @@ function restoreFailure(message) {
     : /superseded by a cold boot/.test(message) ? 'superseded'
     : 'other';
 }
+// The most properties one event may carry: /api/events (vibeos-landing
+// lib/event-guard.ts MAX_PROPS, held equal by its test) refuses the WHOLE
+// event over it. vm_ready reached the old 8 with iso_ms (beads-tavc.13.7.2),
+// one more and it would have vanished from the funnel with nothing said. So
+// an event over the ceiling is sent with its first EVENT_MAX_PROPS
+// properties (its own come first, the arms after) and the rest are dropped
+// loudly: the console and the desktop's error log name the event and keys.
+const EVENT_MAX_PROPS = 12;
+function capProps(name, data) {
+  const entries = Object.entries(data);
+  if (entries.length <= EVENT_MAX_PROPS) return data;
+  const dropped = entries.slice(EVENT_MAX_PROPS).map(([k]) => k);
+  const msg = `analytics: ${name} has ${entries.length} properties, over the ${EVENT_MAX_PROPS} /api/events takes; sent without ${dropped.join(', ')}`;
+  console.error(msg);
+  try { if (typeof logError === 'function') logError(msg, 'track', false); } catch {}
+  return Object.fromEntries(entries.slice(0, EVENT_MAX_PROPS));
+}
 function track(name, data, hexOnly) {
   try {
     if (data && ERROR_TEXT.has(name)) { data = { ...data }; delete data[ERROR_TEXT.get(name)]; }
@@ -99,10 +116,10 @@ function track(name, data, hexOnly) {
     if (EngineArm.EVENTS.has(name) && EngineArm.arm) data = { ...data, engine: EngineArm.arm };
     if (DeviceStamp.EVENTS.has(name) && DeviceStamp.id) data = { ...data, ds: DeviceStamp.id };
     const evt = { name };
-    if (data) evt.data = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)]));
+    if (data) evt.data = capProps(name, Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)])));
     window.va && window.va('event', evt);
     // A new object: va may hold the one it was handed (its queue) and read it later.
-    HexEvents.send(hexOnly ? { name, data: { ...evt.data, ...Object.fromEntries(Object.entries(hexOnly).map(([k, v]) => [k, String(v)])) } } : evt);
+    HexEvents.send(hexOnly ? { name, data: capProps(name, { ...evt.data, ...Object.fromEntries(Object.entries(hexOnly).map(([k, v]) => [k, String(v)])) }) } : evt);
   } catch {}
 }
 
@@ -1943,7 +1960,7 @@ const VM = {
       // Announced once. A second set('ready') used to sit inside the relay
       // block below, and everything that runs on 'ready' ran twice.
       this.set('ready');
-      // At the event guard's 8 properties with arm and engine: add one more and it is refused.
+      // 8 properties with arm and engine, under EVENT_MAX_PROPS (track).
       track('vm_ready', { seconds: Math.round(this.bootSeconds), image: this.bootedImage, restored: this.restored, hidden_ms: Hidden.total() - this.bootHiddenFrom, ...isoTiming(image, this.bootPerf) });
       // Not in boot's failure path: the machine is up whether or not lo came
       // up, and a timeout or a Terminal Ctrl-C landing on this exec used to
