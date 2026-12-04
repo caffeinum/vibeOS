@@ -739,7 +739,17 @@ window.__vibeosFork = {
   // On a recovery boot nothing stored runs, but a legacy os.js alone never
   // ran either: a workspace holding only that must not be told its edited
   // OS failed, and its os.js is set aside on this boot, not the one after.
-  const probe = b.safe || b.stock ? null : await storedOS();
+  // Bounded (beads-tavc.13.7.4): browser storage that never answered held
+  // the whole page here, before any kernel file ran. Now the served OS runs
+  // and the bar says the stored one could not be read.
+  let probe = null;
+  if (!b.safe && !b.stock) {
+    let timer;
+    const late = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('browser storage did not answer in 15 s')), 15000); });
+    try { probe = await Promise.race([storedOS(), late]); }
+    catch (e) { recoveryBar('Your stored OS could not be read, so the served one is running.', e.message); }
+    finally { clearTimeout(timer); }
+  }
   const stored = b.recovering ? null : probe;
   if (b.recovering && probe && OS_FILES.some(f => probe.files[f] !== null)) b.storedFailed = true;
   if (probe && probe.legacy) await reportLegacy(probe);
