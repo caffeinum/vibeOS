@@ -784,12 +784,16 @@ const Gen = {
   async probe() {
     if (this.serverWanted()) {
       try {
-        const r = await fetch('/api/health', { headers: { 'ngrok-skip-browser-warning': '1' } });
+        // Bounded (beads-tavc.13.7.4): a server that never answered held the
+        // whole boot here; now it is a named miss and the browser key is used.
+        const r = await fetch('/api/health', { headers: { 'ngrok-skip-browser-warning': '1' }, signal: AbortSignal.timeout(15000) });
         if (r.ok) {
           const j = await r.json();
           if (j.keyed) { this.viaServer = true; this.model = j.model; this.available = true; return true; }
         }
-      } catch {}
+      } catch (e) {
+        if (e.name === 'TimeoutError') recoveryBar('The agent server did not answer, so the browser key is used.', '/api/health did not answer in 15 s');
+      }
     }
     this.loadKey();
     // Not awaited: a signed-in person's hosted model arrives a beat after
