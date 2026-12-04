@@ -628,7 +628,9 @@ function startTray() {
      mcp (an agent was paired), the last two asking "What did you want the
      agent to do here?". Every door waits readyMs (60 s) after this page's
      machine was ready — never during the boot. door rides ask_shown,
-     ask_dismissed, ask_answered and the lead record.
+     ask_dismissed, ask_answered and the lead record. Since 2026-12-04
+     (beads-tavc.74) it carries the /talk link too, opening
+     /talk?from=in-app&group=<door>; ask_talk_click {group, door}.
    Agent wins over returner, returner over silent. Never over the key modal or the pairing dialog
    (.key-modal-overlay), the recovery or fork bar, or the winxp boot splash:
    it waits until they are gone. Never on ?safe=1 / ?stock=1 / a recovery
@@ -1000,14 +1002,7 @@ function paintAsk(group, door) {
   send.className = 'btn p ask-send';
   send.textContent = 'Send';
   form.append(input, send);
-  // The other way to answer: the /talk interviewer, in a new tab, now.
-  const talk = document.createElement('a');
-  talk.className = 'ask-talk';
-  talk.href = new URL('/talk?from=in-app&group=' + encodeURIComponent(group), location.origin).href;
-  talk.target = '_blank';
-  talk.rel = 'noopener';
-  talk.textContent = 'or answer 5 quick questions now';
-  talk.onclick = () => track('ask_talk_click', { group });
+  const talk = talkLink(group, { group });
   const note = document.createElement('p');
   note.className = 'ask-note';
   note.hidden = true;
@@ -1069,6 +1064,19 @@ const AGENT_ANSWER_MAX = 200;
 // route redacts again whatever arrives.
 const redactAnswer = text => typeof redactPrompt === 'function' ? redactPrompt(text) : String(text).replace(/\s+/g, ' ').trim().slice(0, AGENT_ANSWER_MAX);
 
+// The other way to answer: the /talk interviewer, in a new tab, now. The agent
+// card's link names its door, so an interview it starts is told apart.
+function talkLink(urlGroup, props) {
+  const talk = document.createElement('a');
+  talk.className = 'ask-talk';
+  talk.href = new URL('/talk?from=in-app&group=' + encodeURIComponent(urlGroup), location.origin).href;
+  talk.target = '_blank';
+  talk.rel = 'noopener';
+  talk.textContent = 'or answer 5 quick questions now';
+  talk.onclick = () => track('ask_talk_click', props);
+  return talk;
+}
+
 function paintAgentAsk(el, head, x, door) {
   const group = 'agent';
   el.dataset.door = door;
@@ -1099,7 +1107,8 @@ function paintAgentAsk(el, head, x, door) {
   const note = document.createElement('p');
   note.className = 'ask-note';
   note.hidden = true;
-  el.append(head, form, notice, note);
+  const talk = talkLink(door, { group, door });
+  el.append(head, form, talk, notice, note);
   document.body.appendChild(el);
   placeAsk(el);
 
