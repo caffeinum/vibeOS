@@ -184,10 +184,12 @@ const BootArm = {
 // and agent_did as the arm drawn, a value we set. ?engine=unkernel|v86 still
 // picks the engine for that page and leaves the arm alone. Team devices are
 // left out at read time (scripts/team-devices.json). Storage that throws:
-// no arm and v86. LIVE stays false until tavc.58's read closes (12-05, or
-// 12-12 if pooled): the engine split changes returns, the keep card's metric.
+// no arm and v86. LIVE since 12-05 (tavc.70; tavc.58's read closed, keep
+// card off). vm_ready.seconds counts from VM.bootStarted on both engines,
+// the engine's boot entry after its HEAD probe, so unkernel's wasm and
+// distro download is inside it as libv86, its wasm and the disk are for v86.
 const EngineArm = {
-  LIVE: false,
+  LIVE: true,
   KEY: 'vibeos-engine-arm',
   ARMS: ['v86', 'unkernel'],
   HOSTS: ['vibeos.sh', 'www.vibeos.sh'],
@@ -1119,8 +1121,8 @@ const UNKERNEL = {
   diskLock: 'vibeos-unkernel-disk',
 };
 const Unkernel = {
-  // ?engine= picks for this page; otherwise the engine experiment's arm (off
-  // until EngineArm.LIVE).
+  // ?engine= picks for this page; otherwise the engine experiment's arm
+  // (none unless EngineArm.LIVE).
   on: (() => {
     let q = null;
     try { q = new URLSearchParams(location.search).get('engine'); } catch {}
