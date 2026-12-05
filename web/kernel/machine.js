@@ -1985,7 +1985,8 @@ const VM = {
       // Announced once. A second set('ready') used to sit inside the relay
       // block below, and everything that runs on 'ready' ran twice.
       this.set('ready');
-      // 8 properties with arm and engine, under EVENT_MAX_PROPS (track).
+      // 11 properties with arm, engine and ds (8 own: seconds, image, restored,
+      // hidden_ms, iso_ms, iso_cached, os, mobile), under EVENT_MAX_PROPS = 12 (track).
       track('vm_ready', { seconds: Math.round(this.bootSeconds), image: this.bootedImage, restored: this.restored, hidden_ms: Hidden.total() - this.bootHiddenFrom, ...isoTiming(image, this.bootPerf), ...uaClass() });
       // Not in boot's failure path: the machine is up whether or not lo came
       // up, and a timeout or a Terminal Ctrl-C landing on this exec used to
