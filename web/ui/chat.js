@@ -112,7 +112,7 @@ export function ChatApp(body, win) {
   // and does not exist on vibeos.sh — it read as an error on the hosted build.
   // Offer the two things that actually work, as a button rather than a chore.
   const readyLine = () =>
-    `Ask for anything. I’ll build a <b>window</b> for the desktop, or a <b>script</b> that runs inside the VM, whichever makes sense.<br><span class="tiny dimmer" id="model"></span>`;
+    `Ask for a small app and I’ll build it: a <b>window</b> on this desktop, or a <b>script</b> that runs on the Linux machine in this tab. I can’t run Windows or Mac programs, so ask for what you need, like a timer or a notes app, and I’ll make one.<br><span class="tiny dimmer" id="model"></span>`;
   // Three shapes: a model is connected; no model but an agent drives the
   // desktop through vibeos-mcp (then this box is optional, not missing); or
   // nothing yet. The agent's name is the MCP client's own string: textContent.
@@ -122,7 +122,7 @@ export function ChatApp(body, win) {
     const html = Gen.available ? readyLine()
       : agent ? `<b class="part yes"></b> is connected through vibeos-mcp and can drive this desktop.<br>
          <span class="tiny dimmer">Type here and your messages get to the agent on its next tool call (get_mailbox). This box can also run a second model alongside it.</span> <span class="row" style="margin-top:8px"><button class="btn sm" id="chatConnect">Connect a model here too</button></span>`
-      : `Ask for anything. I’ll build a <b>window</b> for the desktop, or a <b>script</b> that runs inside the VM. <span class="tiny dimmer">Connect a model below to start.</span>`;
+      : `Ask for a small app and I’ll build it: a <b>window</b> on this desktop, or a <b>script</b> that runs on the Linux machine in this tab. I can’t run Windows or Mac programs. <span class="tiny dimmer">Connect a model below to start.</span>`;
     if (introEl && introEl.isConnected) { introEl.innerHTML = html; }
     else introEl = bubble('vibeos', html);
     // The id is whatever the pane stored: text, like every model string.

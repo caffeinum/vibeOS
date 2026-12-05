@@ -319,7 +319,7 @@ function startBootCard() {
     now.className = 'boot-now';
     const say = document.createElement('p');
     say.className = 'ask-note';
-    say.textContent = 'You can start now: ask the agent for an app while Linux boots.';
+    say.textContent = 'You can start now: ask the agent for a small app while Linux boots.';
     const go = document.createElement('button');
     go.type = 'button';
     go.className = 'btn p boot-go';
