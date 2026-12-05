@@ -189,7 +189,7 @@ const BootArm = {
 // the engine's boot entry after its HEAD probe, so unkernel's wasm and
 // distro download is inside it as libv86, its wasm and the disk are for v86.
 const EngineArm = {
-  LIVE: true,
+  LIVE: false,
   KEY: 'vibeos-engine-arm',
   ARMS: ['v86', 'unkernel'],
   HOSTS: ['vibeos.sh', 'www.vibeos.sh'],
