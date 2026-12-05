@@ -19,7 +19,7 @@ export function paintVM() {
   dot.className = 'dot' + (dropped || redialing ? ' warn' : VM.state === 'ready' ? '' :
                            VM.state === 'booting' ? ' warn' : ' off');
   const bootNote = () => VM.bootedImage === 'debian' ? 'Booting Debian — streams the disk as it goes, a few minutes.'
-    : VM.bootedImage === 'alpine' ? 'Booting Alpine from the CDN — usually 20-30 s, longer on a busy machine.'
+    : VM.bootedImage === 'alpine' ? 'Booting Alpine from the CDN — usually 10-20 s, longer on a busy machine.'
     : `Booting ${IMAGES[VM.bootedImage].label} — under half a minute.`;
   document.getElementById('lxPill').title =
     VM.state === 'ready'   ? ((VM.fallback ? `${IMAGES[VM.fallback.from].label} ${FALLBACK_REASON[VM.fallback.reason]}; ${IMAGES[VM.bootedImage].label} is running instead. Settings › Machine can retry.  `

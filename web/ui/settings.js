@@ -7,12 +7,12 @@ const SOURCES_COPY = {
   link: 'Sources and licenses',
   offer: "This machine's Linux kernel is licensed under GPL-2.0, and so are many of its packages. Sources and licenses lists every package in this image with its exact version, license and a link to its source code. For the GPL ones, we keep our own copy too.",
 };
-function sourcesLine(im, withOffer) {
+function sourcesLine(im, withOffer, href = im.sources) {
   const el = document.createElement('span');
   el.className = 'tiny dimmer image-sources';
   el.dataset.image = im.id;
   const a = document.createElement('a');
-  a.href = im.sources;
+  a.href = href;
   a.target = '_blank';
   a.rel = 'noopener';
   a.textContent = SOURCES_COPY.link;
@@ -58,7 +58,7 @@ function imageSwitch() {
   }
   // The running image's line and the offer under "Running …", the others'
   // line after their blurb.
-  if (IMAGES[current].sources) box.firstElementChild.after(sourcesLine(IMAGES[current], true));
+  if (IMAGES[current].sources) box.firstElementChild.after(sourcesLine(IMAGES[current], true, VM.sourcesOf(current)));
   for (const [id, im] of Object.entries(IMAGES)) {
     if (!im.sources || id === current) continue;
     box.querySelector('#img-' + id).parentNode.append(sourcesLine(im, false));
