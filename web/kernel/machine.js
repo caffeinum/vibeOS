@@ -387,8 +387,8 @@ const ALPINE_CDN = 'https://d3je35hqch090t.cloudfront.net/alpine-4/';
 // The build before. A snapshot of it (it has no build name) restores onto its
 // own disk, so a returning machine keeps what it installed; only a cold boot
 // gets alpine-4. The self-contained image carries alpine-4 alone, so there an
-// alpine-2 snapshot is refused and the machine cold-boots, as any refused
-// snapshot does.
+// alpine-2 snapshot cannot run: it is kept, with the reason and Forget in the
+// Machine tab, and the machine cold-boots without writing over it.
 const ALPINE_2_CDN = 'https://d3je35hqch090t.cloudfront.net/alpine-2/';
 // The BusyBox ISO is bundled (v86/, the CDN-down fallback); its source
 // manifest and the ISO's canonical copy live under this CDN prefix.
@@ -438,8 +438,10 @@ const IMAGES = {
     // snapshots still restore, each onto its own disk and with its own
     // source offer ('' is a snapshot with no build name).
     build: 'vibeos-alpine-4',
-    earlier: window.__vibeosImageBases?.alpine ? {} : {
-      '': { config: () => alpineConfig(ALPINE_2_CDN), sources: ALPINE_2_CDN + 'SOURCES.txt' },
+    // In the self-contained image alpine-2 is known but not carried (null):
+    // its snapshot is kept, not restored and not deleted (beads-tavc.13.7.5.1).
+    earlier: {
+      '': window.__vibeosImageBases?.alpine ? null : { config: () => alpineConfig(ALPINE_2_CDN), sources: ALPINE_2_CDN + 'SOURCES.txt' },
     },
     config: () => alpineConfig(ALPINE_BASE),
     dhcp: 'ifconfig eth0 up; udhcpc -i eth0 -n -q 2>&1 | tail -1',
@@ -610,7 +612,7 @@ const Snapshots = {
     if (!st) return null;
     const info = { image, bytes: st.size, rawBytes: null, savedAt: null, where: store.where, corrupt: '' };
     const head = this.header(new Uint8Array(await st.file.slice(0, 256).arrayBuffer()), st.size, image);
-    if (head.corrupt) info.corrupt = head.corrupt;
+    if (head.corrupt) { info.corrupt = head.corrupt; info.keep = !!head.keep; }
     else {
       info.rawBytes = new DataView(await st.file.slice(-4).arrayBuffer()).getUint32(0, true);
       info.savedAt = head.takenAt;
@@ -643,6 +645,9 @@ const Snapshots = {
       const build = this.build(head);
       const earlier = IMAGES[image].earlier || {};
       if (build !== want && !Object.hasOwn(earlier, build ?? '')) return { corrupt: `the snapshot is of ${build ? 'build ' + build : 'an older build of this image'}, and this page boots ${want}: the saved machine carries its own kernel, so it can't run on this one` };
+      // An earlier build this page knows but does not carry: unusable here,
+      // and kept (VM.boot), since another page can still run it.
+      if (build !== want && earlier[build ?? ''] === null) return { corrupt: `the snapshot is of ${build ? 'build ' + build : 'an earlier build of this image'}, whose disk this page does not carry`, keep: true };
       return { takenAt, build };
     }
     return { takenAt };
@@ -1724,7 +1729,8 @@ const VM = {
   restored: false,
   restoredFrom: null,   // {savedAt} of the snapshot this machine came from
   bootedBuild: null,    // the build running (IMAGES[].build, or an earlier one restored)
-  keptSnapshot: false,  // the boot found a snapshot and left it alone (?safe=1, recovering): nothing this boot may write over it
+  keptSnapshot: false,  // the boot found a snapshot and left it alone (?safe=1, recovering, another build): nothing this boot may write over it
+  keptWhy: '',
   restoreError: '',
   snapshotInfo: null,   // {image, bytes, rawBytes, savedAt, where, reason, ms}
   snapshotError: '',
@@ -2006,8 +2012,9 @@ const VM = {
         this.store = null;
         this.storeError = this.restoreError = 'could not look for a snapshot: ' + e.message;
       }
-      const kept = !!snap && (b.recovering || b.safe);
+      const kept = !!snap && (b.recovering || b.safe || snap.keep);
       this.keptSnapshot = kept;
+      this.keptWhy = !kept ? '' : snap.keep ? 'it is of a build this page does not carry' : '?safe=1 or recovery';
       if (snap && !kept) {
         try { await this.restore(image, snap); }
         catch (e) {
@@ -2135,7 +2142,7 @@ const VM = {
   },
 
   refuseSnapshot(reason) {
-    this.snapshotError = `not saved after ${reason}: this boot left the snapshot in ${this.store.where} alone (?safe=1 or recovery), and nothing is written over it`;
+    this.snapshotError = `not saved after ${reason}: this boot left the snapshot in ${this.store.where} alone (${this.keptWhy}), and nothing is written over it`;
     this.emit();
   },
 

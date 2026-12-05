@@ -102,6 +102,7 @@ function snapshotBox() {
     const describe = s => `<b>${fmtMB(s.bytes)}</b> <span class="dimmer">(${fmtMB(s.rawBytes)} of machine state) · saved ${new Date(s.savedAt).toLocaleTimeString()} · in ${s.where}`;
     box.innerHTML = `
       <span class="small" id="snapText">${lookupError ? `<span class="no">no snapshot store: ${lookupError}</span>`
+        : snap && snap.corrupt && snap.keep ? `<span class="no">Snapshot in ${snap.where} is not used here: ${escHtml(snap.corrupt)}.</span> <span class="dimmer">It is kept: this machine booted fresh and saves nothing over it. Forget deletes it; Snapshot now replaces it with this machine.</span>`
         : snap && snap.corrupt ? `<span class="no">Snapshot in ${snap.where} is unusable: ${escHtml(snap.corrupt)}.</span> <span class="dimmer">The next boot will throw it away and boot fresh. Forget does that now.</span>`
         : snap ? `Snapshot ${describe(snap)}${last ? ' · ' + last.reason + ', ' + (last.ms / 1000).toFixed(1) + 's' : ''}${VM.restored ? ' · <b>this machine was restored from it</b>' : ''}</span>`
         : `<span class="dimmer">No snapshot of ${IMAGES[image].label} yet — one is taken ${VM.AUTO_SNAPSHOT_MS / 1000}s after a cold boot, and after every apt install.</span>`}</span>
