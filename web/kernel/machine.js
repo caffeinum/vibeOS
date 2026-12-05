@@ -366,10 +366,10 @@ const PROBE_MS = 15000;
 
 // Three machines. Alpine is the default: a 256 MB ext4 disk cut into 128 KB
 // zstd chunks (91 MB on the wire, fetched as the kernel touches them), apk
-// works, and it reaches a shell in 20-30 s (measured, Chrome, host load ~20:
-// 27 s from localhost, 21 s from CloudFront with the boot.txt prefetch)
-// because its initramfs is ours (scripts/alpine/init) and OpenRC runs four
-// services. BusyBox is bundled (7 MB ISO, 5-7 s, no package manager). Debian is
+// works, and it reaches a shell in 10-20 s (alpine-4, measured 2026-12-04:
+// 11.6 s from CloudFront with the boot.txt prefetch, 9.5 s from memory)
+// because its initramfs is ours (scripts/alpine/init) and there is no OpenRC
+// at boot (scripts/alpine/boot.sh). BusyBox is bundled (7 MB ISO, 5-7 s, no package manager). Debian is
 // the same streaming trick on a 1 GB disk with apt, and takes minutes. Built
 // by scripts/alpine/build.sh and scripts/debian/build.sh.
 // A build in progress boots from public/debian-dev/ (build.sh copies its
@@ -381,44 +381,67 @@ const DEBIAN_CDN = 'https://d3je35hqch090t.cloudfront.net/debian-4/';
 const DEBIAN_BASE = window.__vibeosImageBases?.debian ?? DEBIAN_CDN;
 // A build in progress boots from public/alpine-dev/ (git-ignored; build.sh
 // copies its output there) by pointing this at new URL('../alpine-dev/', location.href).href.
-const ALPINE_CDN = 'https://d3je35hqch090t.cloudfront.net/alpine-2/';
+// alpine-4 (beads-tavc.13.7.5): the same packages as alpine-2, with OpenRC
+// gone from the boot (scripts/alpine/boot.sh does its four services' work).
+const ALPINE_CDN = 'https://d3je35hqch090t.cloudfront.net/alpine-4/';
+// The build before. A snapshot of it (it has no build name) restores onto its
+// own disk, so a returning machine keeps what it installed; only a cold boot
+// gets alpine-4. The self-contained image carries alpine-4 alone, so there an
+// alpine-2 snapshot is refused and the machine cold-boots, as any refused
+// snapshot does.
+const ALPINE_2_CDN = 'https://d3je35hqch090t.cloudfront.net/alpine-2/';
 // The BusyBox ISO is bundled (v86/, the CDN-down fallback); its source
 // manifest and the ISO's canonical copy live under this CDN prefix.
 const BUSYBOX_CDN = 'https://d3je35hqch090t.cloudfront.net/busybox-2/';
 const ALPINE_BASE = window.__vibeosImageBases?.alpine ?? ALPINE_CDN;
+// The v86 config of an Alpine build at base: the default image, and the
+// earlier build a snapshot still restores onto (IMAGES.alpine.earlier).
+function alpineConfig(base) {
+  return {
+    bzimage: { url: base + 'bzImage' },
+    initrd:  { url: base + 'initrd' },
+    // acpi on, and GPE 1 masked, both measured on Alpine's 6.6 linux-lts:
+    // without v86's ACPI tables the kernel reads the MP table and panics in
+    // setup_IO_APIC (NULL deref at 0.4s); with them, v86 answers the PCI
+    // hotplug GPE with "every slot ejected" and the kernel removes the IDE
+    // controller, the NIC and the 9p device one by one, so /dev/sda never
+    // appears. acpi_mask_gpe=0x01 keeps the devices; noapic instead hangs
+    // the IDE probe waiting for IRQ 14.
+    cmdline: 'root=/dev/sda rw rootfstype=ext4 modules=ext4 console=ttyS0 acpi_mask_gpe=0x01 loglevel=3',
+    acpi: true,
+    hda: { url: base + 'chunk.img.zst', async: true, use_parts: true,
+           fixed_chunk_size: 128 * 1024, size: 256 * 1024 * 1024 },
+  };
+}
 const IMAGES = {
   alpine: {
-    id: 'alpine', label: 'Alpine', blurb: 'streamed 91 MB disk, apk works, usually 20-30 s to a shell — longer on a busy machine',
+    id: 'alpine', label: 'Alpine', blurb: 'streamed 91 MB disk, apk works, usually 10-20 s to a shell — longer on a busy machine',
     // The same budget as the bundled image: 20-40 s measured, and a laptop on
     // battery with the tab in the background is slower by more than 2x.
     memoryMB: 128, bootTimeoutMs: 120000,
     // What the boot's progress is measured against (VM.progress): the guest
     // instructions a cold boot runs to the prompt, and the seconds it usually
-    // takes. Measured on prod 2026-10-10, Chrome, host load ~10: 2695, 2700
-    // and 2702 M instructions in 16.5-18.5 s. busybox 502 M twice in 7.8 s;
-    // debian-4 12.7 G (the counter wrapped twice) in 75 s.
-    bootInstructions: 2.7e9, typicalSeconds: 20,
+    // takes. alpine-4, measured 2026-12-04 (VM.emu's counter at 'ready',
+    // three cold boots of the build served locally): 2033, 2031 and 2030 M
+    // in 9.0-9.5 s; from the CDN 11.6 s twice, 14.8 s on a cold edge.
+    // alpine-2 with OpenRC ran 2695-2712 M in 14.5 s the same way, 17.6-18 s
+    // from the CDN. busybox 502 M twice in 7.8 s; debian-4 12.7 G (the counter
+    // wrapped twice) in 75 s.
+    bootInstructions: 2.03e9, typicalSeconds: 12,
     preflight: ALPINE_BASE + 'bzImage',
     warm: ALPINE_BASE + 'boot.txt',
     // The GPL source offer (beads-tavc.67.2): every package in this build with
     // its version, license and source. From the CDN prefix of the build, even
     // when a container serves the disk itself.
     sources: ALPINE_CDN + 'SOURCES.txt',
-    config: () => ({
-      bzimage: { url: ALPINE_BASE + 'bzImage' },
-      initrd:  { url: ALPINE_BASE + 'initrd' },
-      // acpi on, and GPE 1 masked, both measured on Alpine's 6.6 linux-lts:
-      // without v86's ACPI tables the kernel reads the MP table and panics in
-      // setup_IO_APIC (NULL deref at 0.4s); with them, v86 answers the PCI
-      // hotplug GPE with "every slot ejected" and the kernel removes the IDE
-      // controller, the NIC and the 9p device one by one, so /dev/sda never
-      // appears. acpi_mask_gpe=0x01 keeps the devices; noapic instead hangs
-      // the IDE probe waiting for IRQ 14.
-      cmdline: 'root=/dev/sda rw rootfstype=ext4 modules=ext4 console=ttyS0 acpi_mask_gpe=0x01 loglevel=3',
-      acpi: true,
-      hda: { url: ALPINE_BASE + 'chunk.img.zst', async: true, use_parts: true,
-             fixed_chunk_size: 128 * 1024, size: 256 * 1024 * 1024 },
-    }),
+    // Snapshots carry it (Snapshots.header); earlier names the builds whose
+    // snapshots still restore, each onto its own disk and with its own
+    // source offer ('' is a snapshot with no build name).
+    build: 'vibeos-alpine-4',
+    earlier: window.__vibeosImageBases?.alpine ? {} : {
+      '': { config: () => alpineConfig(ALPINE_2_CDN), sources: ALPINE_2_CDN + 'SOURCES.txt' },
+    },
+    config: () => alpineConfig(ALPINE_BASE),
     dhcp: 'ifconfig eth0 up; udhcpc -i eth0 -n -q 2>&1 | tail -1',
     ip: "ifconfig eth0 | grep -o 'inet addr:[0-9.]*' | cut -d: -f2",
     // The same ne2k and the same BusyBox ifconfig as the bundled image: a
@@ -591,6 +614,7 @@ const Snapshots = {
     else {
       info.rawBytes = new DataView(await st.file.slice(-4).arrayBuffer()).getUint32(0, true);
       info.savedAt = head.takenAt;
+      info.build = head.build ?? null;
     }
     return info;
   },
@@ -606,7 +630,9 @@ const Snapshots = {
   // running the old kernel and userland under the new image's name and
   // source offer (measured, beads-tavc.67.1). Unusable means what it does for
   // any refused snapshot: the boot discards it and cold-boots, and the
-  // Machine tab says why and offers Forget.
+  // Machine tab says why and offers Forget. An image's earlier builds
+  // (IMAGES[].earlier, keyed by build name, '' for none) are usable too, and
+  // restore onto their own disk (VM.restore).
   header(head, size, image) {
     if (size === 0) return { corrupt: 'the snapshot file is empty (0 bytes)' };
     if (size < 18 || head[0] !== 0x1f || head[1] !== 0x8b) return { corrupt: `the snapshot file is not what this desktop writes (${size} bytes, no gzip header)` };
@@ -615,7 +641,9 @@ const Snapshots = {
     const want = IMAGES[image] && IMAGES[image].build;
     if (want) {
       const build = this.build(head);
-      if (build !== want) return { corrupt: `the snapshot is of ${build ? 'build ' + build : 'an older build of this image'}, and this page boots ${want}: the saved machine carries its own kernel, so it can't run on this one` };
+      const earlier = IMAGES[image].earlier || {};
+      if (build !== want && !Object.hasOwn(earlier, build ?? '')) return { corrupt: `the snapshot is of ${build ? 'build ' + build : 'an older build of this image'}, and this page boots ${want}: the saved machine carries its own kernel, so it can't run on this one` };
+      return { takenAt, build };
     }
     return { takenAt };
   },
@@ -636,13 +664,14 @@ const Snapshots = {
     return new Response(stream).arrayBuffer();
   },
 
-  async write(image, state, store, takenAt) {
+  // build: the build the machine runs (VM.bootedBuild), which after a
+  // restore of an earlier build is that one's, not the image's current.
+  async write(image, state, store, takenAt, build) {
     if (!Number.isInteger(takenAt) || takenAt <= 0) throw new Error('a snapshot must say when it was taken');
     const stream = new Blob([state]).stream().pipeThrough(new CompressionStream('gzip'));
     let gz = new Uint8Array(await new Response(stream).arrayBuffer());
     const seconds = Math.floor(takenAt / 1000);
     new DataView(gz.buffer, gz.byteOffset, gz.byteLength).setUint32(4, seconds, true);
-    const build = IMAGES[image] && IMAGES[image].build;
     if (build) {
       if (gz[3] & 0x1e) throw new Error('the compressor wrote optional gzip header fields; the snapshot cannot carry its build');
       const name = new TextEncoder().encode(build + '\0');
@@ -1694,6 +1723,7 @@ const VM = {
   storeError: '',       // why store is null
   restored: false,
   restoredFrom: null,   // {savedAt} of the snapshot this machine came from
+  bootedBuild: null,    // the build running (IMAGES[].build, or an earlier one restored)
   keptSnapshot: false,  // the boot found a snapshot and left it alone (?safe=1, recovering): nothing this boot may write over it
   restoreError: '',
   snapshotInfo: null,   // {image, bytes, rawBytes, savedAt, where, reason, ms}
@@ -1747,14 +1777,14 @@ const VM = {
     if (this.diskOverlay === 'missing') console.warn('vibeOS: the streamed disk has no write overlay; files the guest writes may read back as the image\'s (beads-tavc.28)');
   },
 
-  construct(image, autostart) {
+  construct(image, autostart, config = image.config) {
     this.emu = new V86({
       wasm_path: V86_ASSETS + 'v86.wasm',
       memory_size: image.memoryMB * 1024 * 1024,
       vga_memory_size: 2 * 1024 * 1024,
       bios:     { url: V86_ASSETS + 'seabios.bin' },
       vga_bios: { url: V86_ASSETS + 'vgabios.bin' },
-      ...image.config(),
+      ...config(),
       ...(this.bootedRelay ? { net_device: { type: 'ne2k', relay_url: this.bootedRelay } } : {}),
       filesystem: {},        // the 9p mount at /mnt — the file bridge
       uart1: true,           // ttyS1: the tty apps and the Terminal attach to (VM.tty)
@@ -1849,10 +1879,22 @@ const VM = {
   // that never loaded sat at 'vm starting…' forever, with Forget unreachable
   // behind it. Now it is a refused snapshot like any other: discarded, cold
   // boot, and the reason in the pill.
+  // The source offer of what runs: an earlier build restored from its
+  // snapshot is that build's, not the image's current one.
+  sourcesOf(id) {
+    const im = IMAGES[id];
+    const old = id === this.bootedImage && this.restored && im.build && this.bootedBuild !== im.build && im.earlier && im.earlier[this.bootedBuild ?? ''];
+    return old ? old.sources : im.sources;
+  },
+
   async restore(image, snap) {
     const t0 = Date.now();
     const state = await Snapshots.read(image.id, this.store);
-    this.construct(image, false);
+    // A snapshot of an earlier build runs on that build's disk (and keeps
+    // that build's name when it is saved again).
+    const earlier = !!image.build && snap.build !== image.build;
+    this.construct(image, false, earlier ? image.earlier[snap.build ?? ''].config : image.config);
+    this.bootedBuild = earlier ? snap.build : image.build ?? null;
     // Pinned: once the timeout below has won, this.emu is null and then the
     // cold boot's machine, and a restore_state that resolves late must not
     // run that one or send its probe down that one's serial line.
@@ -1901,7 +1943,7 @@ const VM = {
     this.bootStarted = Date.now();
     this.bootPerf = performance.now();
     this.bootHiddenFrom = Hidden.total();
-    this.store = null; this.storeError = ''; this.restored = false; this.restoredFrom = null;
+    this.store = null; this.storeError = ''; this.restored = false; this.restoredFrom = null; this.bootedBuild = null;
     this.keptSnapshot = false; this.restoreError = ''; this.snapshotError = ''; this._written = new Set();
     this.ttyState = ''; this.ttyError = ''; this.ttyMs = 0; this.ttyRestore = '';
     this._bootSeq++; this._ttyTried = false; this._ttyRetries = 0; this._ttyRun = null;
@@ -1977,7 +2019,7 @@ const VM = {
           catch (e2) { this.restoreError += ' (and it could not be deleted: ' + e2.message + ')'; }
         }
       }
-      if (!this.restored) await this.coldBoot(image, watch);
+      if (!this.restored) { this.bootedBuild = image.build ?? null; await this.coldBoot(image, watch); }
       watch.stop();
 
       this.hookWrites();
@@ -2126,7 +2168,7 @@ const VM = {
       const store = await this.snapshotStore();
       const takenAt = Date.now();
       const state = await this.emu.save_state();
-      const info = await Snapshots.write(this.bootedImage, state, store, takenAt);
+      const info = await Snapshots.write(this.bootedImage, state, store, takenAt, this.bootedBuild);
       this.snapshotInfo = { ...info, reason, ms: Date.now() - t0 };
       this.snapshotError = '';
       track('vm_snapshot', { image: this.bootedImage, reason: SNAPSHOT_REASONS.has(reason) ? reason : 'other', mb: Math.round(info.bytes / 1048576), seconds: Math.round((Date.now() - t0) / 1000) });
