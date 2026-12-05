@@ -194,18 +194,22 @@ const BootArm = {
 
 // The engine experiment (beads-tavc.70, pm's G0 spec): does a machine that is
 // ready in under a second, where ffmpeg and node jobs finish, raise the share
-// of devices whose agent does work? One draw per browser, 50/50, kept in
-// localStorage like the boot arm was, only on the hosted page, vibeos.sh (the
-// mirror, the image and previews never draw and stay on v86) and only on a browser's first visit:
-// a returning device keeps the machine it has (its v86 snapshot, its apt
-// installs) and is not in the experiment. `engine` rides app_open, vm_ready
-// and agent_did as the arm drawn, a value we set. ?engine=unkernel|v86 still
-// picks the engine for that page and leaves the arm alone. Team devices are
-// left out at read time (scripts/team-devices.json). Storage that throws:
-// no arm and v86. LIVE since 12-05 (tavc.70; tavc.58's read closed, keep
-// card off). vm_ready.seconds counts from VM.bootStarted on both engines,
-// the engine's boot entry after its HEAD probe, so unkernel's wasm and
-// distro download is inside it as libv86, its wasm and the disk are for v86.
+// of devices whose agent does work? One draw per browser, kept in
+// localStorage like the boot arm was: 50/50 from 12-05, then 80% unkernel /
+// 20% v86 for NEW draws (UNKERNEL_SHARE, tavc.70.1, after the first clean
+// daily read). A device that already holds an arm keeps it, so a read across
+// the switch weighs the arms by draw date. Only on the hosted page, vibeos.sh
+// (the mirror, the image and previews never draw and stay on v86), and only
+// on a browser's first visit: a returning device keeps the machine it has
+// (its v86 snapshot, its apt installs) and is not in the experiment. `engine`
+// rides app_open, vm_ready and agent_did as the arm drawn, a value we set.
+// ?engine=unkernel|v86 still picks the engine for that page and leaves the
+// arm alone. Team devices are left out at read time
+// (scripts/team-devices.json). Storage that throws: no arm and v86. LIVE
+// since 12-05 (tavc.70; tavc.58's read closed, keep card off).
+// vm_ready.seconds counts from VM.bootStarted on both engines, the engine's
+// boot entry after its HEAD probe, so unkernel's wasm and distro download is
+// inside it as libv86, its wasm and the disk are for v86.
 // Eligibility (tavc.70.3): unkernel needs WebAssembly JSPI (Suspending and
 // promising). Chrome and Edge have it; Safari and Firefox do not, and there
 // unkernel failed at 0 s (vm_failed reason no-jspi, tavc.70.2). So JSPI gates
@@ -222,6 +226,11 @@ const EngineArm = {
   ARMS: ['v86', 'unkernel'],
   HOSTS: ['vibeos.sh', 'www.vibeos.sh'],
   EVENTS: new Set(['app_open', 'vm_ready', 'agent_did']),
+  UNKERNEL_SHARE: 0.8,
+  // u is uniform in [0, 1); a 32-bit draw, so the share is exact to 2^-32.
+  draw(u = crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32) {
+    return u < this.UNKERNEL_SHARE ? 'unkernel' : 'v86';
+  },
   _arm: undefined,
   fellBack: '',        // 'no-jspi': this page holds 'unkernel' and boots v86
   get eligible() {
@@ -241,7 +250,7 @@ const EngineArm = {
         if (a !== null) console.warn('engine arm: ' + this.KEY + ' holds ' + String(a).slice(0, 40) + ', not an arm; left out');
         if (a !== null || localStorage.getItem('vibeos-first-seen') !== null) return null;
         if (!this.eligible) return null;
-        a = this.ARMS[crypto.getRandomValues(new Uint8Array(1))[0] & 1];
+        a = this.draw();
         localStorage.setItem(this.KEY, a);
       }
       this._arm = a;
