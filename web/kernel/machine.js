@@ -985,6 +985,26 @@ function isoTiming(image, since) {
   return { iso_ms: Math.round(e.responseEnd - e.startTime), iso_cached: e.transferSize < e.encodedBodySize };
 }
 
+// A coarse device class for vm_ready (beads-tavc.13.7.6). Hexclave rows carry
+// no user agent, so boot seconds could not be split by OS, and a slow-CPU tail
+// could not be told from a slow-link one. Two values and nothing finer: no
+// version, no browser, never the raw string. userAgentData when the browser
+// has it (Chromium), else the UA; an iPad asking for the desktop site reads as
+// mac, which is what it claims to be.
+function uaClass() {
+  const d = navigator.userAgentData, ua = navigator.userAgent || '';
+  const p = ((d && d.platform) || '').toLowerCase();
+  const os = /windows/.test(p) || /Windows/.test(ua) ? 'windows'
+    : /android/.test(p) || /Android/.test(ua) ? 'android'
+    : /chrome ?os/.test(p) || /CrOS/.test(ua) ? 'chromeos'
+    : /iPhone|iPad|iPod/.test(ua) ? 'ios'
+    : /mac/.test(p) || /Macintosh|Mac OS X/.test(ua) ? 'mac'
+    : /linux/.test(p) || /Linux|X11/.test(ua) ? 'linux'
+    : 'other';
+  const mobile = d && typeof d.mobile === 'boolean' ? d.mobile : /Mobi|iPhone|iPod|Android.*Mobile/.test(ua);
+  return { os, mobile };
+}
+
 // How long this page has spent hidden (beads-tavc.13). A background tab gets
 // a sliver of the CPU, so a boot left behind another tab does not finish:
 // measured on prod, an alpine boot hidden 2 s after load was not ready after
@@ -1199,7 +1219,7 @@ const Unkernel = {
       V.set('ready');
       // v86's boot sends this; unkernel's did not, and the engine experiment's
       // guardrail (beads-tavc.70) is vm_ready per app_open in the unkernel arm.
-      track('vm_ready', { seconds: Math.round(V.bootSeconds), image: V.bootedImage, restored: V.restored, hidden_ms: Hidden.total() - V.bootHiddenFrom });
+      track('vm_ready', { seconds: Math.round(V.bootSeconds), image: V.bootedImage, restored: V.restored, hidden_ms: Hidden.total() - V.bootHiddenFrom, ...uaClass() });
     } catch (e) {
       if (seq !== V._bootSeq) return;
       console.error('unkernel boot failed:', e);
@@ -1965,8 +1985,9 @@ const VM = {
       // Announced once. A second set('ready') used to sit inside the relay
       // block below, and everything that runs on 'ready' ran twice.
       this.set('ready');
-      // 8 properties with arm and engine, under EVENT_MAX_PROPS (track).
-      track('vm_ready', { seconds: Math.round(this.bootSeconds), image: this.bootedImage, restored: this.restored, hidden_ms: Hidden.total() - this.bootHiddenFrom, ...isoTiming(image, this.bootPerf) });
+      // 11 properties with arm, engine and ds (8 own: seconds, image, restored,
+      // hidden_ms, iso_ms, iso_cached, os, mobile), under EVENT_MAX_PROPS = 12 (track).
+      track('vm_ready', { seconds: Math.round(this.bootSeconds), image: this.bootedImage, restored: this.restored, hidden_ms: Hidden.total() - this.bootHiddenFrom, ...isoTiming(image, this.bootPerf), ...uaClass() });
       // Not in boot's failure path: the machine is up whether or not lo came
       // up, and a timeout or a Terminal Ctrl-C landing on this exec used to
       // flip a ready machine to 'failed'.
