@@ -664,13 +664,15 @@ function startTray() {
    splash or card, or the research ask. When both are due the keep card goes
    first; the ask waits until it is closed (window.__vibeosKeepDue).
 
-   On since tavc.58.3 (KEEP_CARD_ON). window.__vibeosKeepCard = false turns it off for a page.
+   Off since tavc.58's ship+7 read (12-05: 0 of 10 outside devices came back to
+   an agent on a second day; the bar was 2). It was on from tavc.58.3 to that read.
+   window.__vibeosKeepCard = true turns it on for a page, false turns it off.
    window.__vibeosKeepTiming overrides KEEP_TIMING.
 
    Tracked, fixed words only, never a title or a file:
    keep_card_shown {made, install}, keep_card_install {outcome, persisted},
    keep_card_dismissed {}, keep_app_reopened {}. Every string is textContent. */
-export const KEEP_CARD_ON = true;
+export const KEEP_CARD_ON = false;
 const KEEP_KEY = 'vibeos-keep-card', KEEP_APP_KEY = 'vibeos-keep-app';
 const KEEP_TIMING = { quietMs: 15000, pollMs: 1000 };
 const KEEP_BLOCKERS = '.key-modal-overlay, #recoveryBar, #forkBar, #bootSplash, #bootCard, #researchAsk';
