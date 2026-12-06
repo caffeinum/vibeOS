@@ -1157,12 +1157,13 @@ const UNKERNEL = {
   // The saved disk only holds what the guest kernel has written back, and
   // Linux holds dirty pages ~30 s by default: a file written a second before a
   // reload came back missing or 0 bytes, for good (beads-tavc.70.4). Write back
-  // every second, and sync after every exec, before reload_os and on hide.
-  writeback: 'echo 100 > /proc/sys/vm/dirty_writeback_centisecs && echo 100 > /proc/sys/vm/dirty_expire_centisecs',
+  // every half second, and sync after every exec, before reload_os and on hide.
+  writeback: 'echo 50 > /proc/sys/vm/dirty_writeback_centisecs && echo 50 > /proc/sys/vm/dirty_expire_centisecs',
   apkSetup: "f=/etc/apk/repositories; grep -q '/community$' $f || sed -n 's#/main$#/community#p' $f >> $f",
   diskName: 'vibeos-kwdata',      // IndexedDB "kwdisk:vibeos-kwdata-v1"
   diskLock: 'vibeos-unkernel-disk',
 };
+const TTY_FLUSH_QUIET_MS = 200;
 const Unkernel = {
   // ?engine= picks for this page; otherwise the engine experiment's arm
   // (none unless EngineArm.LIVE).
@@ -1457,7 +1458,7 @@ const Unkernel = {
     t.holder = holder;
     const listeners = new Set();
     const queued = [];
-    let pty = null, closed = false, size = { cols: 80, rows: 24 };
+    let pty = null, closed = false, size = { cols: 80, rows: 24 }, quiet = 0;
     const open = () => { if (closed) throw new Error(`this tty handle is closed (${holder})`); };
     const say = s => { const b = new TextEncoder().encode(s); listeners.forEach(fn => { try { fn(b); } catch {} }); };
     this.vm.spawn(undefined, undefined, { user: 'root', term: 'xterm', cols: size.cols, rows: size.rows }).then(async p => {
@@ -1470,6 +1471,10 @@ const Unkernel = {
         const { value, done } = await reader.read();
         if (done) break;
         listeners.forEach(fn => { try { fn(value); } catch {} });
+        // A command typed in the Terminal is not an exec, so nothing syncs
+        // after it: sync once the line goes quiet (beads-tavc.70.4).
+        clearTimeout(quiet);
+        quiet = setTimeout(() => this.flush(), TTY_FLUSH_QUIET_MS);
       }
       const end = await p.ended.catch(e => ({ type: 'error', message: e.message }));
       if (!closed) say(`\r\n[the shell ended: ${end.type}${end.code !== undefined ? ' ' + end.code : ''}${end.message ? ' ' + end.message : ''}; close this window and open it again]\r\n`);
@@ -1493,6 +1498,8 @@ const Unkernel = {
         if (closed) return;
         closed = true;
         listeners.clear();
+        clearTimeout(quiet);
+        this.flush();
         if (pty) pty.close().catch(() => {});
         if (t.holder === holder) t.holder = null;
         V.emit();
