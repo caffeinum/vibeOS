@@ -1089,6 +1089,9 @@ const Hidden = {
   total() { return Math.round(this.ms + (this.since === null ? 0 : performance.now() - this.since)); },
 };
 document.addEventListener('visibilitychange', () => {
+  // Best effort: a close or reload hides the page first, and a sync may land
+  // before it goes (beads-tavc.70.4).
+  if (document.visibilityState === 'hidden' && Unkernel.on && VM.state === 'ready') Unkernel.flush();
   if (document.visibilityState === 'hidden') { if (Hidden.since === null) Hidden.since = performance.now(); }
   else if (Hidden.since !== null) { Hidden.ms += performance.now() - Hidden.since; Hidden.since = null; }
 });
@@ -1151,10 +1154,16 @@ const UNKERNEL = {
   // The image's /etc/apk/repositories names main only (measured, 3.24), and
   // ffmpeg and most of what an agent installs live in community; the v86
   // Alpine has both. Added once: the root file system persists.
+  // The saved disk only holds what the guest kernel has written back, and
+  // Linux holds dirty pages ~30 s by default: a file written a second before a
+  // reload came back missing or 0 bytes, for good (beads-tavc.70.4). Write back
+  // every half second, and sync after every exec, before reload_os and on hide.
+  writeback: 'echo 50 > /proc/sys/vm/dirty_writeback_centisecs && echo 50 > /proc/sys/vm/dirty_expire_centisecs',
   apkSetup: "f=/etc/apk/repositories; grep -q '/community$' $f || sed -n 's#/main$#/community#p' $f >> $f",
   diskName: 'vibeos-kwdata',      // IndexedDB "kwdisk:vibeos-kwdata-v1"
   diskLock: 'vibeos-unkernel-disk',
 };
+const TTY_FLUSH_QUIET_MS = 200;
 const Unkernel = {
   // ?engine= picks for this page; otherwise the engine experiment's arm
   // (none unless EngineArm.LIVE).
@@ -1278,6 +1287,8 @@ const Unkernel = {
       const probe = await kernel.exec('uname', ['-m'], { user: 'root' });
       if (probe.exitCode !== 0) throw new Error('uname -m in the guest exited ' + probe.exitCode + ': ' + probe.stderr.trim());
       this.arch = probe.stdout.trim();
+      const wb = await kernel.exec('sh', ['-c', UNKERNEL.writeback], { user: 'root' });
+      if (wb.exitCode !== 0) console.warn('unkernel: could not shorten the disk writeback:', wb.stderr.trim());
       const apk = await kernel.exec('sh', ['-c', UNKERNEL.apkSetup], { user: 'root' });
       if (apk.exitCode !== 0) console.warn('unkernel: could not add the community repository:', apk.stderr.trim());
       if (ws) await this.waitRoute(V, kernel);
@@ -1348,6 +1359,7 @@ const Unkernel = {
       // `exec 2>&1` first: one stream in the order the program wrote it, as
       // the serial line gives v86's exec.
       const r = await this.vm.exec('sh', ['-c', 'exec 2>&1\n' + cmd], { user: 'root', signal: ac.signal });
+      await this.flush();
       return r.stdout.replace(/\r?\n$/, '');
     } catch (e) {
       if (ac.signal.aborted) {
@@ -1365,6 +1377,19 @@ const Unkernel = {
   },
   interrupt() {
     for (const ac of this.running) { ac.why = 'interrupt'; ac.abort(); }
+  },
+  // A guest `sync`: what the guest wrote is on the saved disk when it answers.
+  // Calls that overlap share one. Never throws: a failed flush is the
+  // writeback's to catch up, and must not fail the command it follows.
+  _flushing: null,
+  flush() {
+    if (!this.vm) return Promise.resolve(false);
+    if (this._flushing) return this._flushing;
+    const vm = this.vm;
+    this._flushing = vm.exec('sync', [], { user: 'root' })
+      .then(r => r.exitCode === 0, e => { console.warn('unkernel: sync failed:', e.message); return false; })
+      .finally(() => { this._flushing = null; });
+    return this._flushing;
   },
   async fillMnt() {
     if (typeof Workspace === 'undefined' || !Workspace.open || !this.fs) return;
@@ -1433,7 +1458,7 @@ const Unkernel = {
     t.holder = holder;
     const listeners = new Set();
     const queued = [];
-    let pty = null, closed = false, size = { cols: 80, rows: 24 };
+    let pty = null, closed = false, size = { cols: 80, rows: 24 }, quiet = 0;
     const open = () => { if (closed) throw new Error(`this tty handle is closed (${holder})`); };
     const say = s => { const b = new TextEncoder().encode(s); listeners.forEach(fn => { try { fn(b); } catch {} }); };
     this.vm.spawn(undefined, undefined, { user: 'root', term: 'xterm', cols: size.cols, rows: size.rows }).then(async p => {
@@ -1446,6 +1471,10 @@ const Unkernel = {
         const { value, done } = await reader.read();
         if (done) break;
         listeners.forEach(fn => { try { fn(value); } catch {} });
+        // A command typed in the Terminal is not an exec, so nothing syncs
+        // after it: sync once the line goes quiet (beads-tavc.70.4).
+        clearTimeout(quiet);
+        quiet = setTimeout(() => this.flush(), TTY_FLUSH_QUIET_MS);
       }
       const end = await p.ended.catch(e => ({ type: 'error', message: e.message }));
       if (!closed) say(`\r\n[the shell ended: ${end.type}${end.code !== undefined ? ' ' + end.code : ''}${end.message ? ' ' + end.message : ''}; close this window and open it again]\r\n`);
@@ -1469,6 +1498,8 @@ const Unkernel = {
         if (closed) return;
         closed = true;
         listeners.clear();
+        clearTimeout(quiet);
+        this.flush();
         if (pty) pty.close().catch(() => {});
         if (t.holder === holder) t.holder = null;
         V.emit();

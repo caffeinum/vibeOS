@@ -4090,7 +4090,12 @@ const Agent = {
       const pairing = RemoteBridge.keepAcrossReload();
       // A guest write still on its way to the workspace is saved first: on
       // unkernel /mnt does not survive the reload (beads-tavc.66.7).
-      setTimeout(() => Promise.resolve(typeof Sync !== 'undefined' && Sync.drain()).catch(() => {}).finally(() => location.reload()), 400);
+      // And the guest's own disk is flushed, or a file written just before the
+      // reload comes back empty (beads-tavc.70.4).
+      setTimeout(() => Promise.all([
+        Promise.resolve(typeof Sync !== 'undefined' && Sync.drain()).catch(() => {}),
+        Unkernel.on ? Unkernel.flush() : null,
+      ]).finally(() => location.reload()), 400);
       return { ok: true, note: 'reloading ' + forked.join(' and ') + ' — this turn ends here; the chat shows your note after boot' + (pairing ? '; the vibeos-mcp pairing resumes after boot, so call again once the page is back' : ''), reloading: forked, pairing: pairing ? 'kept' : 'none' };
     }
     throw new Error('unknown tool: ' + toolName);
