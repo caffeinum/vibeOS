@@ -60,6 +60,7 @@ Layout rules (required):
 - Do not imitate getslash.co / Slash-style UIs with oversized serif titles and generous vertical padding — those overflow a ~430×320px window immediately.
 - If a region scrolls, use an inner child with overflow:auto and scrollbar-width:thin (or class app-scroll) — never scroll mount itself.
 - Respond to resize: use flex/%/min-height:0 throughout, or api.onResize to reflow.
+- Styles: a <style> an app adds applies to the whole desktop, chat and window chrome included, so put a class on your root and scope every rule under it (.pomo button { … }) — never a bare button, input, body or * selector.
 
 Plain JavaScript, no JSX, no external URLs. ONE import resolves and nothing else does: import { html, render } from 'lit' (lit-html 3, vendored with the desktop — no build step, no network). Its interpolations escape by default, so render(html\`<p>\${name}</p>\`, mount) is safe where innerHTML is not: reach for it instead of building markup by hand, and re-render the whole view on change rather than patching nodes. Plain DOM is fine for something small. Any other import, or any URL, fails at runtime. Aim for about 200 lines and stay under 1000. It must work.`;
 
