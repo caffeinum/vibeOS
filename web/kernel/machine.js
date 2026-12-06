@@ -136,6 +136,7 @@ function track(name, data, hexOnly) {
     if (data && ERROR_TEXT.has(name)) { data = { ...data }; delete data[ERROR_TEXT.get(name)]; }
     if (BootArm.EVENTS.has(name) && BootArm.arm) data = { ...data, arm: BootArm.arm };
     if (EngineArm.EVENTS.has(name) && EngineArm.arm) data = { ...data, engine: EngineArm.arm };
+    if (name === 'app_open' && EngineArm.inScope()) data = { ...data, eligible: EngineArm.eligible };
     if (DeviceStamp.EVENTS.has(name) && DeviceStamp.id) data = { ...data, ds: DeviceStamp.id };
     const evt = { name };
     if (data) evt.data = capProps(name, Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)])));
@@ -205,6 +206,16 @@ const BootArm = {
 // card off). vm_ready.seconds counts from VM.bootStarted on both engines,
 // the engine's boot entry after its HEAD probe, so unkernel's wasm and
 // distro download is inside it as libv86, its wasm and the disk are for v86.
+// Eligibility (tavc.70.3): unkernel needs WebAssembly JSPI (Suspending and
+// promising). Chrome and Edge have it; Safari and Firefox do not, and there
+// unkernel failed at 0 s (vm_failed reason no-jspi, tavc.70.2). So JSPI gates
+// the draw rather than being an outcome: a first visit without it draws
+// nothing, stores nothing and boots v86, so it is never enrolled. A device
+// that already holds 'unkernel' and has no JSPI keeps its arm on its events
+// (it is in the read as drawn) and boots v86, sent once per page as
+// vm_fallback { from: 'unkernel', reason: 'no-jspi' }. app_open carries
+// eligible true|false wherever the arm could be drawn, so the read can hold
+// the v86 arm to eligible devices.
 const EngineArm = {
   LIVE: true,
   KEY: 'vibeos-engine-arm',
@@ -212,17 +223,24 @@ const EngineArm = {
   HOSTS: ['vibeos.sh', 'www.vibeos.sh'],
   EVENTS: new Set(['app_open', 'vm_ready', 'agent_did']),
   _arm: undefined,
+  fellBack: '',        // 'no-jspi': this page holds 'unkernel' and boots v86
+  get eligible() {
+    try { return typeof WebAssembly === 'object' && typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function'; }
+    catch { return false; }
+  },
+  // vibeos.sh by name: this runs before the insights script has loaded, so
+  // HexEvents.hosted() cannot yet tell a mirror that kept the tag apart.
+  inScope() { return this.LIVE && this.HOSTS.includes(location.hostname) && HexEvents.hosted(); },
   get arm() {
     if (this._arm !== undefined) return this._arm;
     this._arm = null;
-    // vibeos.sh by name: this runs before the insights script has loaded, so
-    // HexEvents.hosted() cannot yet tell a mirror that kept the tag apart.
-    if (!this.LIVE || !this.HOSTS.includes(location.hostname) || !HexEvents.hosted()) return null;
+    if (!this.inScope()) return null;
     try {
       let a = localStorage.getItem(this.KEY);
       if (!this.ARMS.includes(a)) {
         if (a !== null) console.warn('engine arm: ' + this.KEY + ' holds ' + String(a).slice(0, 40) + ', not an arm; left out');
         if (a !== null || localStorage.getItem('vibeos-first-seen') !== null) return null;
+        if (!this.eligible) return null;
         a = this.ARMS[crypto.getRandomValues(new Uint8Array(1))[0] & 1];
         localStorage.setItem(this.KEY, a);
       }
@@ -1145,7 +1163,10 @@ const Unkernel = {
     try { q = new URLSearchParams(location.search).get('engine'); } catch {}
     if (q === 'unkernel') return true;
     if (q === 'v86') return false;
-    return EngineArm.arm === 'unkernel';
+    if (EngineArm.arm !== 'unkernel') return false;
+    if (EngineArm.eligible) return true;
+    EngineArm.fellBack = 'no-jspi';
+    return false;
   })(),
   mod: null,
   vm: null,
@@ -1953,6 +1974,11 @@ const VM = {
   _execFrom: null,         // where the running exec's output starts in `serial`; the buffer is not trimmed under it
   async boot(imageId) {
     if (this.state === 'booting' || this.state === 'ready') return;
+    // Before the served check: the arm's v86 is decided whatever v86 can do.
+    if (EngineArm.fellBack && !this._armFallbackSent) {
+      this._armFallbackSent = true;
+      track('vm_fallback', { from: 'unkernel', reason: EngineArm.fellBack });
+    }
     let served;
     try { served = await this.available(); } catch (e) { served = e; }
     if (served === false) return this.set('unavailable');
