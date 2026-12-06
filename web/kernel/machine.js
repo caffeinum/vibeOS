@@ -1145,7 +1145,6 @@ const UNKERNEL_ASSETS = BASE + 'unkernel/';
 const UNKERNEL = {
   version: '0.2.0-261121-e69adda',
   source: 'https://github.com/pithings/unkernel/tree/v0.2.0-261121-e69adda',
-  distro: 'alpine.erofs',
   memoryMiB: 256,
   routeWaitMs: 10000,
   // /mnt does not survive a reload here, so a guest write is flushed to the
@@ -1159,14 +1158,36 @@ const UNKERNEL = {
   // reload came back missing or 0 bytes, for good (beads-tavc.70.4). Write back
   // every half second, and sync after every exec, before reload_os and on hide.
   writeback: 'echo 50 > /proc/sys/vm/dirty_writeback_centisecs && echo 50 > /proc/sys/vm/dirty_expire_centisecs',
-  apkSetup: "f=/etc/apk/repositories; grep -q '/community$' $f || sed -n 's#/main$#/community#p' $f >> $f",
-  diskName: 'vibeos-kwdata',      // IndexedDB "kwdisk:vibeos-kwdata-v1"
-  diskLock: 'vibeos-unkernel-disk',
+  // One entry per distro image, each with its own saved disk and lock. A
+  // disk name must not be a prefix of another's: Forget deletes every
+  // "kwdisk:<name>-*" database.
+  distros: {
+    alpine: {
+      file: 'alpine.erofs',
+      setup: "f=/etc/apk/repositories; grep -q '/community$' $f || sed -n 's#/main$#/community#p' $f >> $f",
+      diskName: 'vibeos-kwdata',      // IndexedDB "kwdisk:vibeos-kwdata-v1"
+      diskLock: 'vibeos-unkernel-disk',
+    },
+    // Debian 13 from the same release (beads-tavc.66.12): only on a page that
+    // asked for this engine by name, never the experiment's arm. Read lazily
+    // with range requests, ~16 MB of its 72.6 MB to a shell. 72.6 MB does
+    // not go in git: it lives on the image CDN under an immutable prefix
+    // (sha256 d5894fa2…f5e8, the release's distros.json), and a container
+    // points it at its own copy through image-bases.js, like DEBIAN_BASE.
+    debian: {
+      file: 'debian.erofs',
+      url: window.__vibeosImageBases?.unkernelDebian ?? 'https://d3je35hqch090t.cloudfront.net/unkernel-debian-0.2.0-261121/debian.erofs',
+      setup: null,
+      diskName: 'vibeos-kwdebian',    // IndexedDB "kwdisk:vibeos-kwdebian-v1"
+      diskLock: 'vibeos-unkernel-disk-debian',
+    },
+  },
 };
 const TTY_FLUSH_QUIET_MS = 200;
 const Unkernel = {
   // ?engine= picks for this page; otherwise the engine experiment's arm
   // (none unless EngineArm.LIVE).
+  asked: (() => { try { return new URLSearchParams(location.search).get('engine') === 'unkernel'; } catch { return false; } })(),
   on: (() => {
     let q = null;
     try { q = new URLSearchParams(location.search).get('engine'); } catch {}
@@ -1177,6 +1198,18 @@ const Unkernel = {
     EngineArm.fellBack = 'no-jspi';
     return false;
   })(),
+  // The distro this page boots: debian when the page asked for unkernel by
+  // name (?engine=unkernel) and Debian is the image (?image=debian, or the
+  // one chosen in Settings); alpine otherwise, which is all the engine
+  // experiment's arm ever boots. Decided once per page.
+  get image() {
+    if (this._image) return this._image;
+    let q = null;
+    try { q = new URLSearchParams(location.search).get('image'); } catch {}
+    return this._image = this.asked && (q || VM.chosenImage) === 'debian' ? 'debian' : 'alpine';
+  },
+  get distro() { return UNKERNEL.distros[this.image]; },
+  _image: null,
   mod: null,
   vm: null,
   arch: '',
@@ -1197,7 +1230,7 @@ const Unkernel = {
     if (this._diskLockRelease) return true;
     if (!navigator.locks) return true;
     return new Promise(resolve => {
-      navigator.locks.request(UNKERNEL.diskLock, { ifAvailable: true }, lock => {
+      navigator.locks.request(this.distro.diskLock, { ifAvailable: true }, lock => {
         if (!lock) { resolve(false); return; }
         resolve(true);
         return new Promise(release => { this._diskLockRelease = release; });
@@ -1213,7 +1246,7 @@ const Unkernel = {
   },
   diskSpec(disk) {
     if (disk.mode === 'none') return [];
-    return [{ kind: 'data', template: 'bundled', name: UNKERNEL.diskName, mode: disk.mode === 'persistent' ? 'persistent' : 'snapshot' }];
+    return [{ kind: 'data', template: 'bundled', name: this.distro.diskName, mode: disk.mode === 'persistent' ? 'persistent' : 'snapshot' }];
   },
   // The Machine tab's Forget: stop the machine, delete the saved disk, boot
   // fresh. Refused while another tab holds the disk (it would write it back).
@@ -1221,9 +1254,9 @@ const Unkernel = {
     if (this.disk.mode !== 'persistent') throw new Error('this tab does not hold the saved disk (' + (this.disk.why || this.disk.mode) + '), so it cannot forget it');
     await V.teardown();
     if (this._lastExit) await this._lastExit;
-    const dbs = indexedDB.databases ? await indexedDB.databases() : [{ name: 'kwdisk:' + UNKERNEL.diskName + '-v1' }];
+    const dbs = indexedDB.databases ? await indexedDB.databases() : [{ name: 'kwdisk:' + this.distro.diskName + '-v1' }];
     for (const db of dbs) {
-      if (!db.name || !db.name.startsWith('kwdisk:' + UNKERNEL.diskName + '-')) continue;
+      if (!db.name || !db.name.startsWith('kwdisk:' + this.distro.diskName + '-')) continue;
       await new Promise((res, rej) => { const r = indexedDB.deleteDatabase(db.name); r.onsuccess = res; r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('the saved disk is still open (' + db.name + ')')); });
     }
     await V.boot();
@@ -1240,7 +1273,7 @@ const Unkernel = {
     throw new Error('the relay is not a wisp/wisps/ws/wss url: ' + relay);
   },
   async boot(V) {
-    V.bootedImage = 'alpine';
+    V.bootedImage = this.image;
     V.set('booting');
     V.bootStarted = Date.now();
     V.bootHiddenFrom = Hidden.total();
@@ -1264,7 +1297,7 @@ const Unkernel = {
       this.fs = new mod.MemoryFs();
       this.disk = await this.decideDisk();
       const kernel = await mod.createKernel({
-        distro: UNKERNEL_ASSETS + UNKERNEL.distro,
+        distro: this.distro.url || UNKERNEL_ASSETS + this.distro.file,
         memoryMiB: UNKERNEL.memoryMiB,
         mounts: { '/mnt': this.fs },
         disks: this.diskSpec(this.disk),
@@ -1289,8 +1322,10 @@ const Unkernel = {
       this.arch = probe.stdout.trim();
       const wb = await kernel.exec('sh', ['-c', UNKERNEL.writeback], { user: 'root' });
       if (wb.exitCode !== 0) console.warn('unkernel: could not shorten the disk writeback:', wb.stderr.trim());
-      const apk = await kernel.exec('sh', ['-c', UNKERNEL.apkSetup], { user: 'root' });
-      if (apk.exitCode !== 0) console.warn('unkernel: could not add the community repository:', apk.stderr.trim());
+      if (this.distro.setup) {
+        const setup = await kernel.exec('sh', ['-c', this.distro.setup], { user: 'root' });
+        if (setup.exitCode !== 0) console.warn('unkernel: the ' + this.image + ' setup line exited ' + setup.exitCode + ':', setup.stderr.trim());
+      }
       if (ws) await this.waitRoute(V, kernel);
       // /mnt is the workspace's copy before the machine is 'ready': an agent's
       // first `ls /mnt` used to find it empty for the seconds the first

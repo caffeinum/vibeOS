@@ -8,6 +8,11 @@
 // A classic script, not a module: nothing in public/app is bundled and
 // kernel/machine.js cannot import.
 //
+// Keys: alpine and debian (v86 bases, ending in '/'), and unkernelDebian, the
+// full URL of unkernel's debian.erofs (beads-tavc.66.12; it is read with range
+// requests, so the server must answer them). Unkernel's alpine.erofs is
+// served beside the page and needs no entry.
+//
 // Deliberately NOT in OS_FILES. If it were forkable, a person's forked
 // machine.js would carry a stale copy of WHERE the disks live and their VM
 // would stop booting for a reason unrelated to what they edited. Keeping it

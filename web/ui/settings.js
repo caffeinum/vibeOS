@@ -147,6 +147,8 @@ const UNKERNEL_COPY = {
   disk_persistent: 'Packages you install and files you change are saved in this browser and come back on your next visit.',
   disk_memory: 'Another vibeOS tab is saving this machine. This tab started from a copy, so nothing you change here is saved.',
   disk_none: 'This is a fresh machine for this visit, so nothing here is saved. Your saved changes are left as they are.',
+  // Debian here has no systemd (beads-tavc.66.12): PID 1 is unkernel's own init.
+  debian_no_systemd: 'Debian here runs without systemd, so systemctl and services are not available. Start a program directly instead.',
   forget: 'Forget saved changes',
   forget_confirm: "Delete this machine's saved changes and start it fresh? This can't be undone. Files in /mnt belong to your workspace and stay as they are.",
 };
@@ -160,6 +162,12 @@ function unkernelCredit() {
   a.rel = 'noopener';
   a.textContent = UNKERNEL_COPY.source;
   el.append(UNKERNEL_COPY.credit + ' ', a);
+  if (VM.bootedImage === 'debian') {
+    const note = document.createElement('div');
+    note.className = 'unkernel-debian-note';
+    note.textContent = UNKERNEL_COPY.debian_no_systemd;
+    el.append(note);
+  }
   return el;
 }
 // Where the machine's changes live this boot (Unkernel.disk), and Forget.
