@@ -85,6 +85,23 @@ const HexEvents = {
 // body or terminal output. Dropped here too, for a forked caller that still sends it.
 const ERROR_TEXT = new Map([['gen_failed', 'error'], ['portal_failed', 'reason'], ['vm_restore_failed', 'error']]);
 const SNAPSHOT_REASONS = new Set(['manual', 'first boot', 'apt install']);
+// vm_failed's reason (beads-tavc.70.2): a fixed code read off the error, never
+// its words. lib/event-guard.ts keeps the same list and sends anything else
+// as 'other'. no-jspi: unkernel needs WebAssembly JSPI (Chrome and Edge have
+// it; Safari and Firefox do not), so its arm fails there at once.
+const BOOT_FAILURES = ['no-jspi', 'unsupported', 'load', 'distro', 'unreachable', 'timeout', 'no-answer', 'probe', 'guest-exit', 'other'];
+function bootFailure(e) {
+  if (e && (e.fallbackReason === 'unreachable' || e.fallbackReason === 'timeout')) return e.fallbackReason;
+  const m = String((e && e.message) || e);
+  return /no JSPI|JSPI test/.test(m) ? 'no-jspi'
+    : /cannot run unkernel/.test(m) ? 'unsupported'
+    : /dynamically imported module|Importing a module script failed|error loading dynamically|Failed to fetch|NetworkError|Load failed/i.test(m) ? 'load'
+    : /distro|Range requests/.test(m) ? 'distro'
+    : /did not answer/.test(m) ? 'no-answer'
+    : /in the guest exited/.test(m) ? 'probe'
+    : /unkernel guest (ended|crashed)/.test(m) ? 'guest-exit'
+    : 'other';
+}
 function restoreFailure(message) {
   return /did not restore within/.test(message) ? 'timeout'
     : /did not answer on the serial line/.test(message) ? 'no-answer'
@@ -1259,7 +1276,7 @@ const Unkernel = {
     } catch (e) {
       if (seq !== V._bootSeq) return;
       console.error('unkernel boot failed:', e);
-      track('vm_failed', { image: V.bootedImage, seconds: Math.round((Date.now() - V.bootStarted) / 1000) });
+      track('vm_failed', { image: V.bootedImage, seconds: Math.round((Date.now() - V.bootStarted) / 1000), reason: bootFailure(e), engine: 'unkernel', ...uaClass() });
       if (V.net === 'connecting') V.net = 'no lease';
       V.set('failed', e.message);
     }
@@ -2072,7 +2089,7 @@ const VM = {
       // vm_failed is what the visitor sees; a default that falls back and
       // boots is vm_fallback, not a failure, or the two would double count.
       if (!canFallBack) {
-        track('vm_failed', { image: id, seconds });
+        track('vm_failed', { image: id, seconds, reason: bootFailure(e), engine: 'v86', ...uaClass() });
         return this.set('failed', e.message);
       }
       this.fellBack = true;
