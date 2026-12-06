@@ -1170,9 +1170,13 @@ const UNKERNEL = {
     },
     // Debian 13 from the same release (beads-tavc.66.12): only on a page that
     // asked for this engine by name, never the experiment's arm. Read lazily
-    // with range requests, 4.7 MB of its 72.6 MB to a shell (tavc.66.9).
+    // with range requests, ~16 MB of its 72.6 MB to a shell. 72.6 MB does
+    // not go in git: it lives on the image CDN under an immutable prefix
+    // (sha256 d5894fa2…f5e8, the release's distros.json), and a container
+    // points it at its own copy through image-bases.js, like DEBIAN_BASE.
     debian: {
       file: 'debian.erofs',
+      url: window.__vibeosImageBases?.unkernelDebian ?? 'https://d3je35hqch090t.cloudfront.net/unkernel-debian-0.2.0-261121/debian.erofs',
       setup: null,
       diskName: 'vibeos-kwdebian',    // IndexedDB "kwdisk:vibeos-kwdebian-v1"
       diskLock: 'vibeos-unkernel-disk-debian',
@@ -1293,7 +1297,7 @@ const Unkernel = {
       this.fs = new mod.MemoryFs();
       this.disk = await this.decideDisk();
       const kernel = await mod.createKernel({
-        distro: UNKERNEL_ASSETS + this.distro.file,
+        distro: this.distro.url || UNKERNEL_ASSETS + this.distro.file,
         memoryMiB: UNKERNEL.memoryMiB,
         mounts: { '/mnt': this.fs },
         disks: this.diskSpec(this.disk),
