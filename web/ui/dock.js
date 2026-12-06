@@ -664,7 +664,7 @@ function startTray() {
    splash or card, or the research ask. When both are due the keep card goes
    first; the ask waits until it is closed (window.__vibeosKeepDue).
 
-   Off since tavc.58's ship+7 read (12-05: 0 of 10 outside devices came back to
+   Off since tavc.58's ship+7 read (12-05: 0 of 11 outside devices came back to
    an agent on a second day; the bar was 2). It was on from tavc.58.3 to that read.
    window.__vibeosKeepCard = true turns it on for a page, false turns it off.
    window.__vibeosKeepTiming overrides KEEP_TIMING.
