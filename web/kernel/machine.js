@@ -155,8 +155,17 @@ const SNAPSHOT_REASONS = new Set(['manual', 'first boot', 'apt install']);
 // its words. lib/event-guard.ts keeps the same list and sends anything else
 // as 'other'. no-jspi: unkernel needs WebAssembly JSPI (Chrome and Edge have
 // it; Safari and Firefox do not), so its arm fails there at once.
-const BOOT_FAILURES = ['no-jspi', 'unsupported', 'load', 'distro', 'unreachable', 'timeout', 'no-answer', 'probe', 'guest-exit', 'other'];
-function bootFailure(e) {
+// An unkernel 'other' names the boot step that threw (beads-tavc.70.6): kernel
+// (the module, the support check, createKernel), disk (deciding the saved
+// disk), probe (the guest's first answers), mnt (/mnt and the last steps
+// before ready). The step only, never the words.
+const BOOT_FAILURES = ['no-jspi', 'unsupported', 'load', 'distro', 'unreachable', 'timeout', 'no-answer', 'probe', 'guest-exit', 'other', 'other-kernel', 'other-disk', 'other-probe', 'other-mnt'];
+const BOOT_STEPS = ['kernel', 'disk', 'probe', 'mnt'];
+function bootFailure(e, step) {
+  const code = bootCode(e);
+  return code === 'other' && BOOT_STEPS.includes(step) ? 'other-' + step : code;
+}
+function bootCode(e) {
   if (e && (e.fallbackReason === 'unreachable' || e.fallbackReason === 'timeout')) return e.fallbackReason;
   const m = String((e && e.message) || e);
   return /no JSPI|JSPI test/.test(m) ? 'no-jspi'
@@ -1356,6 +1365,7 @@ const Unkernel = {
     V.ttyState = ''; V.ttyError = ''; V.ttyMs = 0; V.ttyRestore = '';
     V.net = ''; V.ip = ''; V.route = false; V.netError = ''; V._tty = {};
     const seq = ++V._bootSeq;
+    let step = 'kernel';
     try {
       const mod = this.mod || (this.mod = await import(UNKERNEL_ASSETS + 'web.mjs'));
       const support = await mod.checkSupport();
@@ -1370,7 +1380,9 @@ const Unkernel = {
       V.screen.style.cssText = "background:#000;color:var(--titletext);height:100%;overflow:auto;margin:0;padding:6px;font:13px/1.2 'JetBrains Mono',monospace;white-space:pre-wrap;outline:none";
       if (ws) V.net = 'connecting';
       this.fs = new mod.MemoryFs();
+      step = 'disk';
       this.disk = await this.decideDisk();
+      step = 'kernel';
       const kernel = await mod.createKernel({
         distro: this.distro.url || UNKERNEL_ASSETS + this.distro.file,
         memoryMiB: UNKERNEL.memoryMiB,
@@ -1392,6 +1404,7 @@ const Unkernel = {
       }, e => { if (this.vm === kernel) { this.vm = null; V.set('failed', 'the unkernel guest crashed: ' + e.message); } });
       // exec waits for the guest's own session server, so its answer is the
       // machine answering, not the kernel loading.
+      step = 'probe';
       const probe = await kernel.exec('uname', ['-m'], { user: 'root' });
       if (probe.exitCode !== 0) throw new Error('uname -m in the guest exited ' + probe.exitCode + ': ' + probe.stderr.trim());
       this.arch = probe.stdout.trim();
@@ -1405,6 +1418,7 @@ const Unkernel = {
       // /mnt is the workspace's copy before the machine is 'ready': an agent's
       // first `ls /mnt` used to find it empty for the seconds the first
       // Sync.auto took (beads-tavc.66.7). Host writes, so nothing echoes.
+      step = 'mnt';
       await this.fillMnt();
       V.hookWrites();
       V.ttyState = 'ready';
@@ -1418,7 +1432,7 @@ const Unkernel = {
     } catch (e) {
       if (seq !== V._bootSeq) return;
       console.error('unkernel boot failed:', e);
-      track('vm_failed', { image: V.bootedImage, seconds: Math.round((Date.now() - V.bootStarted) / 1000), reason: bootFailure(e), engine: 'unkernel', ...uaClass() });
+      track('vm_failed', { image: V.bootedImage, seconds: Math.round((Date.now() - V.bootStarted) / 1000), reason: bootFailure(e, step), engine: 'unkernel', ...uaClass() });
       if (V.net === 'connecting') V.net = 'no lease';
       V.set('failed', e.message);
     }
