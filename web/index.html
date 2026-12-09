@@ -787,13 +787,21 @@ async function olderForks(stored) {
   // Parsed once per text: a pass after a set-aside swaps one file's text.
   const memo = new Map();
   const once = (kind, fn, text) => { const k = kind + text; if (!memo.has(k)) memo.set(k, fn(text)); return memo.get(k); };
+  // A fork that does not parse declares nothing, so it would read as older
+  // than every file and be set aside as stale. It is a typo, not a stale
+  // fork: leave it to the load, whose bar names the file and the parse error
+  // (beads-tavc.5.2.3). Only a SyntaxError skips; new Function refused for any
+  // other reason (a CSP) keeps the check.
+  const unparsed = f => { try { new Function(stored.files[f]); return false; } catch (e) { return e instanceof SyntaxError; } };
+  const checked = forked.filter(f => !unparsed(f));
+  if (!checked.length) return {};
   const aside = {};
-  for (let pass = 0; pass < forked.length; pass++) {
+  for (let pass = 0; pass < checked.length; pass++) {
     const running = f => (stored.files[f] !== null && !aside[f]) ? stored.files[f] : served[f];
     const declared = new Set();
     for (const f of js) for (const n of once('d', topNames, running(f))) declared.add(n);
     let changed = false;
-    for (const f of forked) {
+    for (const f of checked) {
       if (aside[f]) continue;
       // Usually empty (a fork of a current file declares what it did), and
       // then no file needs scanning for mentions at all.
