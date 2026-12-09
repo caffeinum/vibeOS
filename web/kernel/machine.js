@@ -40,6 +40,10 @@
 const HexEvents = {
   state: 'first', // first | waiting | sending | on | off
   queue: [],
+  buffer: [],
+  flushTimer: null,
+  _flushHooks: false,
+  COLLAPSE: new Set(['guest_rpc', 'mcp_call', 'app_ai_call', 'agent_did']),
   hosted() {
     try {
       const tag = document.querySelector('script[src*="_vercel/insights"]');
@@ -48,13 +52,73 @@ const HexEvents = {
       return !(entry && entry.responseStatus >= 400);
     } catch { return false; }
   },
-  post(evt) {
+  post(body) {
     return fetch('/api/events', {
       method: 'POST', keepalive: true, credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify(evt),
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     });
   },
   hold(evt) { if (this.queue.length < 50) this.queue.push(evt); },
+  _collapse(batch) {
+    const tallies = new Map();
+    for (const evt of batch) {
+      if (!this.COLLAPSE.has(evt.name)) continue;
+      const row = tallies.get(evt.name);
+      if (!row) tallies.set(evt.name, { data: evt.data ? { ...evt.data } : {}, n: 1 });
+      else {
+        row.n++;
+        if (evt.data) Object.assign(row.data, evt.data);
+      }
+    }
+    if (!tallies.size) return batch;
+    const out = [];
+    const done = new Set();
+    for (const evt of batch) {
+      if (!this.COLLAPSE.has(evt.name)) { out.push(evt); continue; }
+      if (done.has(evt.name)) continue;
+      done.add(evt.name);
+      const { data, n } = tallies.get(evt.name);
+      const row = { name: evt.name };
+      if (n > 1 || Object.keys(data).length) {
+        row.data = { ...data };
+        if (n > 1) row.data.count = String(n);
+      }
+      out.push(row);
+    }
+    return out;
+  },
+  _scheduleFlush() {
+    if (this.flushTimer != null) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      this.flush(false);
+    }, 5000);
+  },
+  _armFlush() {
+    if (this._flushHooks) return;
+    this._flushHooks = true;
+    addEventListener('pagehide', () => this.flush(true));
+    addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.flush(true); });
+  },
+  flush(beacon) {
+    if (this.state !== 'on' || !this.buffer.length) return;
+    if (this.flushTimer != null) { clearTimeout(this.flushTimer); this.flushTimer = null; }
+    const batch = this._collapse(this.buffer);
+    this.buffer = [];
+    const body = batch.length === 1 ? batch[0] : batch;
+    const json = JSON.stringify(body);
+    if (beacon && navigator.sendBeacon) {
+      navigator.sendBeacon('/api/events', new Blob([json], { type: 'application/json' }));
+      return;
+    }
+    this.post(body).catch(() => {});
+  },
+  _enqueue(evt) {
+    if (this.buffer.length >= 50) this.flush(false);
+    if (this.buffer.length < 50) this.buffer.push(evt);
+    if (this.buffer.length >= 20) this.flush(false);
+    else this._scheduleFlush();
+  },
   start() {
     if (!this.hosted()) { this.state = 'off'; this.queue = []; return; }
     const first = this.queue.shift();
@@ -63,13 +127,15 @@ const HexEvents = {
     this.post(first).then(r => r.ok || r.status === 202 || r.status === 400, () => false).then(up => {
       this.state = up ? 'on' : 'off';
       const held = this.queue; this.queue = [];
-      if (up) for (const e of held) this.post(e).catch(() => {});
+      if (!up) return;
+      this._armFlush();
+      for (const e of held) this._enqueue(e);
     });
   },
   send(evt) {
     try {
       if (this.state === 'off') return;
-      if (this.state === 'on') { this.post(evt).catch(() => {}); return; }
+      if (this.state === 'on') { this._enqueue(evt); return; }
       this.hold(evt);
       if (this.state !== 'first') return;
       if (document.readyState === 'complete') { this.start(); return; }
