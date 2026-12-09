@@ -739,6 +739,74 @@ window.__vibeosFork = {
   },
 };
 
+/* ---------- forks older than the files beside them ----------------------
+
+   A stored kernel file runs beside served files that may be newer than it,
+   and a served file that reads a global the fork never declared throws
+   (beads-tavc.5.2.1: a kernel/agent.js forked before 10-12 has no Welcome or
+   Connect, so boot.js threw before the liveness check and the chat could not
+   open, and every other boot was a recovery). So before any kernel file runs,
+   each stored one is checked against the set that will actually run: a name
+   its served copy declares at top level and another running file mentions
+   must be declared by some running file. A fork that lacks one is set aside
+   for this boot only (the served copy runs, the file on disk is untouched)
+   and the bar names it. Its own edits failing is still the liveness check's
+   job; this covers only names the served set expects.
+   -------------------------------------------------------------------- */
+const TOP_DECL = /^(?:export\s+)?(?:async\s+)?(?:const|let|var|function\*?|class)\s+([A-Za-z_$][\w$]*)/gm;
+const TOP_DESTRUCTURE = /^(?:const|let|var)\s*\{([^}]*)\}\s*=/gm;
+function topNames(text) {
+  const out = new Set();
+  for (const m of text.matchAll(TOP_DECL)) out.add(m[1]);
+  for (const m of text.matchAll(TOP_DESTRUCTURE)) for (const part of m[1].split(',')) {
+    const n = part.split(':').pop().split('=')[0].trim();
+    if (/^[A-Za-z_$][\w$]*$/.test(n)) out.add(n);
+  }
+  return out;
+}
+// Every identifier a file mentions outside a comment, not after a dot and
+// not as `typeof X` (that is the guard a served file puts round a name an
+// older fork may lack, so on its own it is not a read).
+function mentions(text) {
+  const out = new Set();
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1')
+    .replace(/\btypeof\s+[A-Za-z_$][\w$]*/g, '');
+  for (const m of code.matchAll(/(^|[^\w$.])([A-Za-z_$][\w$]*)/g)) out.add(m[2]);
+  return out;
+}
+async function olderForks(stored) {
+  const forked = KERNEL_FILES.filter(f => stored.files[f] !== null);
+  if (!forked.length) return {};
+  const js = OS_FILES.filter(f => f.endsWith('.js'));
+  const served = {};
+  await Promise.all(js.map(async f => {
+    const r = await fetch(BASE + f);
+    if (!r.ok) throw new Error('could not read the served ' + f + ' (' + r.status + ')');
+    served[f] = await r.text();
+  }));
+  // Parsed once per text: a pass after a set-aside swaps one file's text.
+  const memo = new Map();
+  const once = (kind, fn, text) => { const k = kind + text; if (!memo.has(k)) memo.set(k, fn(text)); return memo.get(k); };
+  const aside = {};
+  for (let pass = 0; pass < forked.length; pass++) {
+    const running = f => (stored.files[f] !== null && !aside[f]) ? stored.files[f] : served[f];
+    const declared = new Set();
+    for (const f of js) for (const n of once('d', topNames, running(f))) declared.add(n);
+    let changed = false;
+    for (const f of forked) {
+      if (aside[f]) continue;
+      // Usually empty (a fork of a current file declares what it did), and
+      // then no file needs scanning for mentions at all.
+      const absent = [...once('d', topNames, served[f])].filter(n => !declared.has(n));
+      if (!absent.length) continue;
+      const missing = absent.filter(n => js.some(o => o !== f && once('m', mentions, running(o)).has(n)));
+      if (missing.length) { aside[f] = missing; changed = true; }
+    }
+    if (!changed) break;
+  }
+  return aside;
+}
+
 (async () => {
   const b = window.__vibeosBoot;
   b.recovering = await bootFailedLastTime();
@@ -766,7 +834,20 @@ window.__vibeosFork = {
   // css-only fork boots the served kernel under the stored os.css; the ui
   // files' sources are the registry's (UI.source), decided from the same
   // texts handed over in b.stored.
-  b.files = Object.fromEntries(OS_FILES.map(f => [f, stored && stored.files[f] !== null ? 'stored' : 'served']));
+  b.setAside = {};
+  if (stored) {
+    const t0 = performance.now();
+    try { b.setAside = await olderForks(stored); }
+    catch (e) { console.warn('could not check stored kernel files against the served ones; running them as they are:', e.message); }
+    b.olderForksMs = Math.round(performance.now() - t0);
+    for (const [f, missing] of Object.entries(b.setAside)) {
+      const names = missing.slice(0, 4).join(', ') + (missing.length > 4 ? ' and ' + (missing.length - 4) + ' more' : '');
+      recoveryBar('Your edited system/' + f + ' is older than the rest of vibeOS, so the served one is running.',
+        'It has no ' + names + ', which the other files now read. Your file is unchanged; take the update, or ask the agent to bring your edits into the current one.',
+        { label: 'Take the update', run: () => window.__vibeosFork.take() });
+    }
+  }
+  b.files = Object.fromEntries(OS_FILES.map(f => [f, stored && stored.files[f] !== null && !b.setAside[f] ? 'stored' : 'served']));
   b.source = KERNEL_FILES.some(f => b.files[f] === 'stored') ? 'stored' : 'served';
   b.css = b.files['os.css'];
   if (b.css === 'stored') {
