@@ -174,10 +174,35 @@ export function start() {
   const offKeep = startKeepCard();
   const offAsk = startAsk();
   const offPortal = (UI.live().startPortalMenu || (() => () => {}))();
-  return () => { offVM(); offWs(); offGen(); offBridge(); clearInterval(clock); offProgress(); offSplash(); offBootCard(); offBanner(); offPro(); offTray(); offKeep(); offAsk(); offPortal(); };
+  const offViewport = startViewport();
+  return () => { offViewport(); offVM(); offWs(); offGen(); offBridge(); clearInterval(clock); offProgress(); offSplash(); offBootCard(); offBanner(); offPro(); offTray(); offKeep(); offAsk(); offPortal(); };
 }
 
 const winxp = () => document.documentElement.dataset.theme === 'winxp';
+
+// What os.css's phone rules measure against (beads-tavc.82): --vvh, the height
+// the person can see (iOS leaves the layout viewport under the keyboard, so
+// 100% put the composer behind it), and where the menubar ends and the dock
+// begins, which differ by theme (winxp's taskbar is 30 px at the very bottom).
+function startViewport() {
+  const root = document.documentElement, vv = window.visualViewport;
+  const set = () => {
+    const h = vv ? vv.height : innerHeight;
+    root.style.setProperty('--vvh', h + 'px');
+    const mb = document.getElementById('menubar'), dock = document.getElementById('dock');
+    if (mb) root.style.setProperty('--menubar-h', Math.round(mb.getBoundingClientRect().bottom) + 'px');
+    const desk = document.getElementById('desktop');
+    if (dock && desk && dock.offsetHeight) root.style.setProperty('--dock-gap', Math.round(desk.getBoundingClientRect().bottom - dock.getBoundingClientRect().top + 4) + 'px');
+  };
+  set();
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(set) : null;
+  for (const id of ['desktop', 'menubar', 'dock']) { const el = document.getElementById(id); if (ro && el) ro.observe(el); }
+  const themeWatch = new MutationObserver(set);
+  themeWatch.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  addEventListener('resize', set);
+  if (vv) vv.addEventListener('resize', set);
+  return () => { if (ro) ro.disconnect(); themeWatch.disconnect(); removeEventListener('resize', set); if (vv) vv.removeEventListener('resize', set); };
+}
 
 /* ---------- the boot splash (winxp) --------------------------------------
 

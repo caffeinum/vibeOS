@@ -569,7 +569,9 @@ function markReadyWhileHidden() {
   // leak nobody can locate is not one you can fix. These three say when the
   // desktop was usable, when the person first asked it for something, and how
   // long they waited to do it.
-  track('app_open', { ms: Math.round(performance.now()) });
+  // os and mobile as on vm_ready (beads-tavc.82): a phone read needs phones in
+  // the denominator, not only the devices that got a machine.
+  track('app_open', { ms: Math.round(performance.now()), ...uaClass() });
   paintAnalyticsBar();
 
   // The machine's ready handler, registered after the ui is up and run at
