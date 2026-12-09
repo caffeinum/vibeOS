@@ -582,8 +582,8 @@ const IMAGES = {
     memoryMB: 64, bootTimeoutMs: 120000,
     // Our own build since beads-tavc.67.1 (vibeos-landing scripts/busybox:
     // Buildroot 2026.02.3, Linux 6.18.7, BusyBox 1.37.0), replacing v86
-    // upstream's linux4.iso, which ships no source. linux4.iso stays in v86/
-    // for a tab still running the old page.
+    // upstream's linux4.iso, which ships no source and is no longer served
+    // (beads-tavc.67.4).
     // busybox-2 boots with tsc=reliable (beads-tavc.13.8): busybox-1's kernel
     // marked v86's TSC unstable and ran on the PIT, which loses ticks, so the
     // guest's clock lagged wall time. Boot time is unchanged: from memory both
