@@ -2225,7 +2225,7 @@ const VM = {
         this.store = null;
         this.storeError = this.restoreError = 'could not look for a snapshot: ' + e.message;
       }
-      const kept = !!snap && (b.recovering || b.safe || snap.keep);
+      const kept = !!(snap && (b.recovering || b.safe || snap.keep));   // a boolean: ?stock=1 read undefined (tavc.5.2)
       this.keptSnapshot = kept;
       this.keptWhy = !kept ? '' : snap.keep ? 'it is of a build this page does not carry' : '?safe=1 or recovery';
       if (snap && !kept) {
