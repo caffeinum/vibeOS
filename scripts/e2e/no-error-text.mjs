@@ -41,7 +41,11 @@ async function step(name, provider, event, fn) {
       if (url.hostname === "api.openai.com") return route.fulfill(provider || reply(500, {}));
       if (url.origin !== BASE || url.pathname.endsWith("/v86/libv86.js")) return route.abort();
       if (url.pathname === "/_vercel/insights/script.js") return route.fulfill({ status: 200, contentType: "text/javascript", body: "" });
-      if (url.pathname === "/api/events") { posted.push(JSON.parse(req.postData())); return route.fulfill(reply(200, { recorded: true })); }
+      if (url.pathname === "/api/events") {
+        const body = JSON.parse(req.postData());
+        posted.push(...(Array.isArray(body) ? body : [body]));
+        return route.fulfill(reply(200, { recorded: true }));
+      }
       if (url.pathname === "/api/agent/prompt") return route.fulfill(reply(200, { prompt: "test prompt" }));
       if (url.pathname.startsWith("/api/")) return route.fulfill(reply(404, ""));
       return route.continue();
