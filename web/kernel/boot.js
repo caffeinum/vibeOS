@@ -606,7 +606,8 @@ function markReadyWhileHidden() {
   // Exposed for e2e and for Start; Browser and Settings need no model.
   window.__vibeosOpenChat = () => focusOrOpen(UI.live().SHELL.chat);
   // Back from sign-up: /api/hosted may have answered before the chat could open.
-  Welcome.maybe();
+  if (typeof Welcome !== 'undefined') Welcome.maybe();
+  else console.warn('kernel has no Welcome (a fork of kernel/agent.js older than the login flow): no welcome line. Settings › Design › Take the update');
   window.__vibeosOpenAgent = () => UI.live().openAgent();
   watchLiveness();
   markReadyWhileHidden();
