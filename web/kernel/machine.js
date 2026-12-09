@@ -1502,14 +1502,27 @@ const Unkernel = {
   interrupt() {
     for (const ac of this.running) { ac.why = 'interrupt'; ac.abort(); }
   },
-  // A guest `sync`: what the guest wrote is on the saved disk when it answers.
-  // Calls that overlap share one. Never throws: a failed flush is the
-  // writeback's to catch up, and must not fail the command it follows.
+  // A guest `sync`: what the guest wrote before the call is on the saved disk
+  // when it answers. Never throws: a failed flush is the writeback's to catch
+  // up, and must not fail the command it follows.
+  // A call while a sync runs gets the NEXT one, not the running one: that
+  // sync may have started before this caller's writes (the tty's quiet timer
+  // fires mid-command when a dd is silent for 200 ms), and joining it left
+  // the last writes to the writeback, lost on a reload 1-2 s later about one
+  // run in four (beads-tavc.70.7). Every call during a run shares that one
+  // trailing sync, so a burst costs two syncs at most.
   _flushing: null,
+  _flushNext: null,
   flush() {
     if (!this.vm) return Promise.resolve(false);
-    if (this._flushing) return this._flushing;
+    if (!this._flushing) return this._startFlush();
+    if (!this._flushNext) this._flushNext = this._flushing.then(() => { this._flushNext = null; return this._startFlush(); });
+    return this._flushNext;
+  },
+  _startFlush() {
+    if (!this.vm) return Promise.resolve(false);
     const vm = this.vm;
+    this.flushes = (this.flushes || 0) + 1;
     this._flushing = vm.exec('sync', [], { user: 'root' })
       .then(r => r.exitCode === 0, e => { console.warn('unkernel: sync failed:', e.message); return false; })
       .finally(() => { this._flushing = null; });
