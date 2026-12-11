@@ -296,7 +296,7 @@ const BootArm = {
 // eligible true|false wherever the arm could be drawn, so the read can hold
 // the v86 arm to eligible devices.
 const EngineArm = {
-  LIVE: true,
+  LIVE: false,
   KEY: 'vibeos-engine-arm',
   ARMS: ['v86', 'unkernel'],
   HOSTS: ['vibeos.sh', 'www.vibeos.sh'],
