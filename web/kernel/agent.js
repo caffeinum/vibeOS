@@ -116,6 +116,39 @@ const Account = {
 };
 Account.noteNewAccount();
 
+/* Back from Stripe (beads-tavc.16.52): 15 subscribe clicks reached Stripe and
+   none paid, and nothing said whether they cancelled there or came back.
+   /api/billing/checkout returns to /app?billing=done (paid), ?billing=cancel
+   (Stripe's back link) or ?billing=trial (the card trial). checkout_returned
+   {result: done | cancel, product} once per return; the product is what
+   Hosted.checkout left in sessionStorage before it left ('unknown' when the
+   tab lost it). done and cancel are taken off the URL here; trial stays for
+   Welcome.maybeTrialBack, which cleans it. */
+const CheckoutReturn = {
+  FLAG: 'vibeos-checkout-product',
+  PRODUCTS: ['pro', 'topup', 'trial'],
+  note() {
+    const m = location.search.match(/[?&]billing=(done|cancel|trial)(?:&|$)/);
+    if (!m) return;
+    const result = m[1] === 'cancel' ? 'cancel' : 'done';
+    let product = m[1] === 'trial' ? 'trial' : 'unknown';
+    try {
+      const left = sessionStorage.getItem(this.FLAG);
+      sessionStorage.removeItem(this.FLAG);
+      if (product === 'unknown' && this.PRODUCTS.includes(left)) product = left;
+    } catch {}
+    if (m[1] !== 'trial') {
+      const url = new URL(location.href);
+      url.searchParams.delete('billing');
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    }
+    const send = () => track('checkout_returned', { result, product });
+    if (window.va || document.readyState === 'complete') send();
+    else addEventListener('load', send, { once: true });
+  },
+};
+CheckoutReturn.note();
+
 /* Hosted AI (beads-tavc.16.3): the built-in agent on vibeOS's own model for a
    signed-in person, paid in credits (500 free at sign-up). The route
    (/api/hosted/generate) meters every step on the server; this holds what
@@ -293,13 +326,28 @@ const Hosted = {
   // `from`: where the button was (card | settings), for subscribe_click / topup_click.
   async checkout(product, from) {
     track(product === 'pro' ? 'subscribe_click' : product === 'trial' ? 'trial_card_click' : 'topup_click', { from });
-    const r = await fetch('/api/billing/checkout', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ product }),
-    });
-    const j = await jsonOf(r, 'checkout');
-    if (!r.ok || typeof j.url !== 'string') throw new Error(j.error || ('checkout answered ' + r.status));
+    let r;
+    try {
+      r = await fetch('/api/billing/checkout', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ product }),
+      });
+    } catch (e) {
+      // No answer at all is status 0 (tavc.16.52).
+      track('checkout_failed', { status: 0, product, from });
+      throw e;
+    }
+    // A non-200, or a 200 with no url: the click never reached Stripe (tavc.16.52).
+    if (!r.ok) track('checkout_failed', { status: r.status, product, from });
+    let j;
+    try { j = await jsonOf(r, 'checkout'); }
+    catch (e) { if (r.ok) track('checkout_failed', { status: r.status, product, from, no_url: true }); throw e; }
+    if (!r.ok || typeof j.url !== 'string') {
+      if (r.ok) track('checkout_failed', { status: r.status, product, from, no_url: true });
+      throw new Error(j.error || ('checkout answered ' + r.status));
+    }
+    try { sessionStorage.setItem(CheckoutReturn.FLAG, product); } catch {}
     await leaveFor(j.url);
   },
   // The last 20 metered steps and the plan (/api/billing: no prompt or reply text, ever).
