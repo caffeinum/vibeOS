@@ -398,7 +398,8 @@ function startCreditsBanner() {
   if (boot.safe || boot.stock || boot.recovering) return () => {};
   if (typeof Hosted === 'undefined' || typeof Connect === 'undefined') return () => {};
   let el = null, hint = null, dismissed = false, hintDismissed = false, told = false;
-  const want = () => !dismissed && Hosted.enabled && !Hosted.signedIn && !Connect.connected;
+  // No free credits to offer when hosted AI is paid only (tavc.95).
+  const want = () => !dismissed && Hosted.enabled && !Hosted.paidOnly && !Hosted.signedIn && !Connect.connected;
   const paired = () => !hintDismissed && RemoteBridge.state === 'connected';
   const hintText = () => `${String(RemoteBridge.detail || 'Your agent').slice(0, 80)} is connected. Ask it from its own window, e.g. "open a terminal here and show me uname -a" or "make me a todo app".`;
   const showHint = () => {
