@@ -247,6 +247,8 @@ const Hosted = {
   // were left but fewer than the step's worst case, 'zero_credits' at 0.
   paywall(code, spendable) {
     if (code === 'needs-pro') Paywall.open('zero_credits');
+    // Hosted AI is paid only (tavc.95): the server's backstop when the send's own gate missed it.
+    if (code === 'hard-paywall') Paywall.open(this.pro ? 'zero_credits' : 'hard_paywall');
     if (code === 'out-of-credits') Paywall.open(spendable > 0 ? 'headroom' : 'zero_credits');
   },
   PRO_LINE: "You've used your free credits. Pro ($20/mo, 3000 credits a month, they roll over) keeps the AI going, with ours or your own key or agent.",
@@ -260,7 +262,7 @@ const Hosted = {
     if (r.status === 404) return;
     const j = await r.json().catch(() => null);
     if (!r.ok || !j || typeof j.enabled !== 'boolean') { console.error('hosted AI status answered ' + r.status + ':', j); return; }
-    Object.assign(this, { enabled: j.enabled, signedIn: !!j.signedIn, balance: j.balance || null, grantPaused: !!j.grantPaused, paused: !!j.paused, pro: !!j.pro, model: '', byoLocked: !!j.byoLocked, firstTurn: !!j.firstTurn, purchases: !!j.purchases,
+    Object.assign(this, { enabled: j.enabled, signedIn: !!j.signedIn, balance: j.balance || null, grantPaused: !!j.grantPaused, paidOnly: !!j.paidOnly, paused: !!j.paused, pro: !!j.pro, model: '', byoLocked: !!j.byoLocked && !j.paidOnly /* never under paid only (tavc.95) */, firstTurn: !!j.firstTurn, purchases: !!j.purchases,
       trial: j.trial === 'add-card' || j.trial === 'card-used' ? j.trial : null,
       models: Array.isArray(j.models) ? j.models : [], defaultProvider: typeof j.defaultProvider === 'string' ? j.defaultProvider : 'openai' });
     // This read landed the sign-up grant: once per account (the server grants once).
@@ -395,7 +397,15 @@ const Hosted = {
    (ui/chat.js) paints it from here; this holds the state and the panel. */
 const Connect = {
   HELD_KEY: 'vibeos-held-prompt',
-  COPY: {
+  // Hosted AI is paid only (aleks 12-15, tavc.95): no free credits to offer,
+  // so the hosted door says Pro and its price, and the sign-up goes on to checkout.
+  PAID_COPY: {
+    primary: 'Use our AI with Pro',
+    under: "$20 a month for 3,000 credits. First, sign up with your email and we'll send you a code.",
+    fine: 'Your own key or agent works without an account, for free.',
+  },
+  get COPY() { return Hosted.paidOnly ? { ...this.FREE_COPY, ...this.PAID_COPY } : this.FREE_COPY; },
+  FREE_COPY: {
     title: 'Connect a model to start',
     primary: 'Get 500 free credits',
     // The button goes to our own email-code step (tavc.16.17), so no provider
@@ -444,6 +454,8 @@ const Connect = {
   // a boot left mid-way is counted as a sign-up (vm_left_booting signup:true).
   signUp(from) {
     try { sessionStorage.setItem('vibeos-left-for-signup', '1'); } catch {}
+    // Paid only: the account is the way to Pro, so the return goes on to checkout.
+    if (Hosted.paidOnly) try { sessionStorage.setItem(Paywall.AFTER_KEY, 'subscribe'); } catch {}
     Account.trySignUp(from);
   },
   expand() { if (!this.expanded) { this.expanded = true; track('other_options_click'); this.emit('expand'); } },
@@ -593,7 +605,9 @@ const Welcome = {
     const fresh = Account.returned === 'new';
     window.__vibeosOpenChat();
     const trial = fresh && Hosted.trial === 'add-card';
-    Chat.line(trial ? "You're in! " + Hosted.TRIAL_LINE : fresh ? "You're in! You have 500 free credits. Try asking for an app." : `Welcome back! You have ${Hosted.credits} credits.`);
+    Chat.line(trial ? "You're in! " + Hosted.TRIAL_LINE
+      : fresh && Hosted.paidOnly ? (Hosted.pro ? "You're in, with Pro. Try asking for an app." : "You're in! To use our AI, subscribe to Pro: $20 a month for 3,000 credits. Your own key or agent works for free.")
+      : fresh ? "You're in! You have 500 free credits. Try asking for an app." : `Welcome back! You have ${Hosted.credits} credits.`);
     if (fresh) track('credits_welcome_shown', trial ? { trial: 'add-card' } : {});
     if (trial) Paywall.open('trial');
     Connect.emit(fresh ? 'welcome' : 'welcome-back');
@@ -626,10 +640,17 @@ const Paywall = {
   // with nothing about Pro, so the button says so and the page is told why.
   // Echo's lines (vibeos-writer).
   SIGNUP: '/auth/email?next=/app&for=pro',
-  COPY: {
+  FREE_COPY: {
     signedOut: 'Create a free account to subscribe',
     accountFirst: 'You need a free account to subscribe. It comes with 500 free credits.',
   },
+  // Paid only (tavc.95): the account carries no credits of its own.
+  PAID_COPY: {
+    signedOut: 'Create an account to subscribe',
+    accountFirst: 'You need an account to subscribe. We send you a code by email.',
+    hardTitle: 'Our AI needs Pro',
+  },
+  get COPY() { return Hosted.paidOnly ? { ...this.FREE_COPY, ...this.PAID_COPY } : this.FREE_COPY; },
   el: null,
   open(reason) {
     if (this.el) return;
@@ -673,6 +694,20 @@ const Paywall = {
       } else go.remove();
       q('#paywallTitle').textContent = Hosted.trial === 'add-card' ? 'Get your free credits' : 'Keep going with Pro';
       q('#paywallTitle').after(t);
+    }
+    if (reason === 'hard_paywall') {
+      q('#paywallTitle').textContent = this.COPY.hardTitle || 'Keep going with Pro';
+      // The other two ways on, as a button (tavc.95): Settings › Model holds
+      // the pasted key, ChatGPT and connecting your agent.
+      const own = document.createElement('button');
+      own.type = 'button'; own.className = 'btn'; own.id = 'paywallOwnKey';
+      own.textContent = 'Use my own key or agent';
+      own.onclick = () => {
+        track('hosted_own_key_click', { code: 'hard-paywall' });
+        close();
+        try { openSettings('model'); } catch (e) { console.error('paywall: Settings › Model did not open:', e); }
+      };
+      q('#paywallNotNow').before(own);
     }
     // The MCP line leads when the menubar's Unlock MCP opened it.
     if (reason === 'menubar') q('#paywallTitle').after(q('#paywallMcp'));
@@ -4339,7 +4374,7 @@ const FAILURE_CODES = new Set([
   'context_length_exceeded', 'unsupported_parameter', 'unsupported_country_region_territory', 'server_error',
   'authentication_error', 'billing_error', 'permission_error', 'not_found_error', 'request_too_large',
   'rate_limit_error', 'api_error', 'overloaded_error', 'usage_limit_reached',
-  'out-of-credits', 'paused', 'needs-pro', 'timeout', 'server-timeout', 'network', 'lease-lost', 'bad-request',
+  'out-of-credits', 'paused', 'needs-pro', 'hard-paywall', 'gateway-credits', 'timeout', 'server-timeout', 'network', 'lease-lost', 'bad-request',
 ]);
 const listed = (set, value) => set.has(value) ? value : 'other';
 function trackFailure(failure, err) {
@@ -4362,12 +4397,16 @@ function trackFailure(failure, err) {
 // ChatGPT's clock, and a model reset only sent the same request again.
 const NO_CREDITS = /no credits remaining|credit balance is too low|insufficient_quota|exceeded your current quota|usage limit has been reached/;
 const PLAN_LIMIT = /usage limit has been reached/;
+const GATEWAY_CREDITS = /out of credits on our side/;
 function failureBucket(failure) {
   const msg = String(failure).toLowerCase();
   // A server that ran out of time is not the network (tavc.16.18): the
   // route's 504 says "took longer than", the platform's names
   // FUNCTION_INVOCATION_TIMEOUT, and Hosted.step words both as "took too long".
-  return NO_CREDITS.test(msg) ? 'credits'
+  // Our own gateway balance at 0 (tavc.95) before anything else: its line
+  // names a model and credits, and it is neither the person's credits nor a model.
+  return GATEWAY_CREDITS.test(msg) ? 'gateway_credits'
+    : NO_CREDITS.test(msg) ? 'credits'
     : /api key|x-api-key|unauthorized|401|invalid_api_key|authentication/.test(msg) ? 'auth'
     : /took longer than|took too long|function_invocation_timeout|\b504\b/.test(msg) ? 'timeout'
     : /timed out|timeout|failed to fetch|network|econn|couldn't reach/.test(msg) ? 'network'
@@ -4536,7 +4575,9 @@ const Chat = {
     if (!Connect.connected) { Connect.hold(text); return null; }
     if ((Gen.provider === 'hosted' && !Hosted.pro && Hosted.credits <= 0) || (Hosted.byoLocked && Gen.provider !== 'hosted' && (Gen.oauth || Gen.key))) {
       // A card-trial account at 0 is owed its free credits, not out of them (16.35).
-      Paywall.open(Hosted.trial === 'add-card' ? 'trial' : 'zero_credits');
+      // Hosted AI paid only (tavc.95): no paid plan means the hard paywall.
+      Paywall.open(Hosted.trial === 'add-card' ? 'trial'
+        : Hosted.paidOnly && !Hosted.pro && Gen.provider === 'hosted' ? 'hard_paywall' : 'zero_credits');
       return null;
     }
     Connect.keep('');
