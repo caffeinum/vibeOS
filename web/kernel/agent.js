@@ -229,7 +229,7 @@ const Hosted = {
     if (r.status === 404) return;
     const j = await r.json().catch(() => null);
     if (!r.ok || !j || typeof j.enabled !== 'boolean') { console.error('hosted AI status answered ' + r.status + ':', j); return; }
-    Object.assign(this, { enabled: j.enabled, signedIn: !!j.signedIn, balance: j.balance || null, grantPaused: !!j.grantPaused, paidOnly: !!j.paidOnly, paused: !!j.paused, pro: !!j.pro, model: '', byoLocked: !!j.byoLocked, firstTurn: !!j.firstTurn, purchases: !!j.purchases,
+    Object.assign(this, { enabled: j.enabled, signedIn: !!j.signedIn, balance: j.balance || null, grantPaused: !!j.grantPaused, paidOnly: !!j.paidOnly, paused: !!j.paused, pro: !!j.pro, model: '', byoLocked: !!j.byoLocked && !j.paidOnly /* never under paid only (tavc.95) */, firstTurn: !!j.firstTurn, purchases: !!j.purchases,
       trial: j.trial === 'add-card' || j.trial === 'card-used' ? j.trial : null,
       models: Array.isArray(j.models) ? j.models : [], defaultProvider: typeof j.defaultProvider === 'string' ? j.defaultProvider : 'openai' });
     // This read landed the sign-up grant: once per account (the server grants once).
@@ -353,7 +353,7 @@ const Connect = {
   // so the hosted door says Pro and its price, and the sign-up goes on to checkout.
   PAID_COPY: {
     primary: 'Use our AI with Pro',
-    under: '$20 a month for 3,000 credits. Sign up with your email first: we send you a code.',
+    under: "$20 a month for 3,000 credits. First, sign up with your email and we'll send you a code.",
     fine: 'Your own key or agent works without an account, for free.',
   },
   get COPY() { return Hosted.paidOnly ? { ...this.FREE_COPY, ...this.PAID_COPY } : this.FREE_COPY; },
@@ -558,7 +558,7 @@ const Welcome = {
     window.__vibeosOpenChat();
     const trial = fresh && Hosted.trial === 'add-card';
     Chat.line(trial ? "You're in! " + Hosted.TRIAL_LINE
-      : fresh && Hosted.paidOnly ? (Hosted.pro ? "You're in, with Pro. Try asking for an app." : "You're in! Our AI needs Pro: $20 a month for 3,000 credits. Your own key or agent works now.")
+      : fresh && Hosted.paidOnly ? (Hosted.pro ? "You're in, with Pro. Try asking for an app." : "You're in! To use our AI, subscribe to Pro: $20 a month for 3,000 credits. Your own key or agent works for free.")
       : fresh ? "You're in! You have 500 free credits. Try asking for an app." : `Welcome back! You have ${Hosted.credits} credits.`);
     if (fresh) track('credits_welcome_shown', trial ? { trial: 'add-card' } : {});
     if (trial) Paywall.open('trial');
