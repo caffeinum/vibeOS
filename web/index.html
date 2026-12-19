@@ -269,12 +269,18 @@ window.__vibeosErrors = {
 // blob of it (a stored kernel file, a ui module, an app); anything else, or a
 // throw with no filename whose stack names nothing of ours, is logged and
 // kept off the bar.
+// WebKit names a script injected by the browser itself (WKUserScript: Yab's
+// extension content scripts, measured 12-11 with Vimium 2.4.2's
+// "chrome.extension.inIncognitoContext") `user-script:<n>`, with no `//`, so
+// its frames read `init@user-script:3894:1736:44`. A rejection whose stack
+// held only those matched no url and was blamed on vibeOS, which set
+// bootLife.error: closing the tab mid-boot sent the next one into recovery.
 function ownUrl(u) {
   const o = location.origin;
   return o !== 'null' && (u.startsWith(o + '/') || u.startsWith('blob:' + o + '/'));
 }
 function stackUrls(stack) {
-  return String(stack || '').match(/(?:blob:)?[a-z][a-z0-9+.-]*:\/\/[^\s)'"]+/gi) || [];
+  return String(stack || '').match(/(?:blob:)?[a-z][a-z0-9+.-]*:\/\/[^\s)'"]+|\buser-script:\d+(?::\d+){0,2}/gi) || [];
 }
 function errorSource(url, line) {
   if (!url) return 'unknown';
