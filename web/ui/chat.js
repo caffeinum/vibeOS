@@ -255,8 +255,9 @@ export function ChatApp(body, win) {
     // has the price and the terms; this line only points at it. Paused (the
     // month's budget) keeps "your own key or agent" as the way on.
     const trial = last && Hosted.trial === 'add-card' && (t.hosted === 'out-of-credits' || t.hosted === 'needs-pro');
-    const billing = last && Hosted.purchases && (t.hosted === 'out-of-credits' || t.hosted === 'needs-pro');
-    const ownKey = last && (t.hosted === 'out-of-credits' || t.hosted === 'paused');
+    const billing = last && Hosted.purchases && (t.hosted === 'out-of-credits' || t.hosted === 'needs-pro' || t.hosted === 'hard-paywall');
+    // Our gateway out of credits (tavc.95) is an outage on our side: your own key or agent is the way on.
+    const ownKey = last && (t.hosted === 'out-of-credits' || t.hosted === 'paused' || t.hosted === 'hard-paywall' || t.hosted === 'gateway-credits');
     const b = bubble('vibeos', '<span class="no" id="failure"></span>'
       + (credits ? '<div class="tiny" id="failureWhy"></div><div class="row chat-failure-actions">'
         + (instead ? '<button class="btn sm p" id="useCredits"></button>' : '')

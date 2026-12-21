@@ -1419,10 +1419,11 @@ function paintHosted(body) {
   box.appendChild(h);
   const p = (text, cls = 'small') => { const el = document.createElement('p'); el.className = cls; el.style.margin = '0 0 6px'; el.textContent = text; box.appendChild(el); return el; };
   if (!Hosted.signedIn) {
-    p('Sign up and the built-in agent runs on our model: 500 free credits. Free credits are for trying it; after them, keep going with Pro.');
+    p(Hosted.paidOnly ? 'The built-in agent can run on our model with Pro: $20 a month for 3,000 credits. Your own key or agent works without an account.'
+      : 'Sign up and the built-in agent runs on our model: 500 free credits. Free credits are for trying it; after them, keep going with Pro.');
     const go = document.createElement('button');
-    go.className = 'btn p sm'; go.id = 'hostedTryFree'; go.textContent = 'Try it free';
-    go.onclick = () => Account.trySignUp('settings');
+    go.className = 'btn p sm'; go.id = 'hostedTryFree'; go.textContent = Hosted.paidOnly ? 'Sign up for Pro' : 'Try it free';
+    go.onclick = () => Hosted.paidOnly ? Connect.signUp('settings') : Account.trySignUp('settings');
     box.appendChild(go);
     return;
   }
