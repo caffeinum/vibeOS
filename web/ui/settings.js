@@ -1429,7 +1429,7 @@ function paintHosted(body) {
   const bal = Hosted.balance || { total: 0, spendable: 0, 'credits-grant': 0, 'credits-pro': 0, 'credits-topup': 0 };
   p(`${Hosted.credits} credits` + (Hosted.pro ? ' · Pro' : ' · free plan'), 'hosted-balance');
   p(`free ${bal['credits-grant']} · Pro ${bal['credits-pro']} · top-up ${bal['credits-topup']}. A step needs up to about ${Hosted.HEADROOM} credits of headroom.`
-    + (Hosted.grantPaused ? ' Free credits are paused for the rest of this month; paid ones still work.' : ''), 'tiny dimmer');
+    + (Hosted.grantPaused || Hosted.paused ? ' Hosted AI is off, so these credits can\'t be spent.' : ''), 'tiny dimmer');
   if (Hosted.byoLocked) p(Hosted.PRO_LINE, 'small no');
   // The card trial (16.35): owed the free credits until a card is added.
   if (Hosted.trial === 'card-used') p(Hosted.TRIAL_USED_LINE, 'small no');

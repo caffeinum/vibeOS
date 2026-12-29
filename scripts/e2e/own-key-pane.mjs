@@ -28,7 +28,7 @@ const HOSTED = {
 };
 const REFUSAL = {
   "out-of-credits": json({ code: "out-of-credits", needed: 49, spendable: 46, grantPaused: false, timings: {}, error: "You're out of hosted AI credits for now: a step needs up to 49 credits of headroom and you have 46. You can keep going with your own key or agent." }, 402),
-  paused: json({ code: "paused", timings: {}, error: "Hosted AI is paused for now. Your own key or agent keeps working." }, 503),
+  paused: json({ code: "paused", timings: {}, error: "Hosted AI is off. Your own OpenAI or Anthropic key still works, and so does your own agent through vibeos-mcp." }, 503),
 };
 
 const server = spawn("python3", ["-m", "http.server", String(PORT), "--bind", "127.0.0.1"], { cwd: WEB, stdio: "ignore" });
