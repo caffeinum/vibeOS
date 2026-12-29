@@ -50,7 +50,7 @@ async function wall(opts = {}) {
     if (url.origin !== BASE) return route.abort();
     if (url.pathname.endsWith("/v86/libv86.js")) return route.abort();
     if (!url.pathname.startsWith("/api/")) return route.continue();
-    if (url.pathname === "/api/hosted") return route.fulfill(json(HOSTED));
+    if (url.pathname === "/api/hosted") return route.fulfill(json({ ...HOSTED, ...opts.hosted }));
     if (url.pathname === "/api/hosted/generate") return route.fulfill(JSON.parse(route.request().postData() || "{}").release ? json({ released: true }) : REFUSAL[code]);
     if (url.pathname === "/api/agent/prompt") return route.fulfill(json({ prompt: "test prompt" }));
     if (url.pathname === "/api/billing") return route.fulfill(json({ usage: [] }));
@@ -132,9 +132,15 @@ try {
     check("no page error", d.errors.length === 0, d.errors);
   });
 
-  await step("the paused wall", { code: "paused" }, async (d) => {
+  await step("the paused wall", { code: "paused", hosted: { paused: true } }, async (d) => {
     await d.clickOwn();
     check("opened {code: paused}", JSON.stringify(await d.events("hosted_own_key_opened")) === JSON.stringify([{ code: "paused" }]), await d.events());
+    // tavc.99: hosted AI is off, not paused for the month, and a paid account sees it too.
+    const pill = await d.page.evaluate(() => document.querySelector("#loginPill")?.title || "");
+    check("the pill says hosted AI is off", pill.includes("hosted AI is off, so these credits can't be spent") && !/paused/.test(pill), pill);
+    await d.modelPane(); await d.page.waitForTimeout(300);
+    const pane = await d.page.evaluate(() => document.querySelector('.win[data-app="settings"] #pane').textContent);
+    check("Settings › Model says hosted AI is off", pane.includes("Hosted AI is off, so these credits can't be spent.") && !/paused/i.test(pane), pane.slice(0, 380));
   });
 
   await step("no layout change", {}, async (d) => {
