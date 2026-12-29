@@ -63,7 +63,7 @@ export function loginLine() {
     const low = Hosted.credits < Hosted.HEADROOM;
     return { text: 'Hosted · ' + Hosted.credits + ' credits' + via, on: !low && !Hosted.paused, warn: low || Hosted.paused,
              title: 'vibeOS hosted AI (' + Gen.model + ') on your account. A step needs up to about ' + Hosted.HEADROOM + ' credits of headroom'
-               + (Hosted.grantPaused ? '; free credits are paused this month, paid ones still work' : '') + '.' + (agent ? ' ' + agent + ' also drives this desktop through vibeos-mcp.' : '') };
+               + (Hosted.grantPaused || Hosted.paused ? '; hosted AI is off, so these credits can\'t be spent' : '') + '.' + (agent ? ' ' + agent + ' also drives this desktop through vibeos-mcp.' : '') };
   }
   if (Gen.key && Gen.provider) return { text: 'API key · ' + Gen.provider + ' ' + Gen.model + via, on: true, warn: mcp.reconnecting, title: 'A pasted ' + Gen.provider + ' key, kept in this browser. The model is ' + Gen.model + '.' + (agent ? ' ' + agent + ' also drives this desktop through vibeos-mcp.' : '') };
   if (agent) return { text: 'Agent · ' + agent + (mcp.reconnecting ? mcp.suffix : ' (mcp)'), on: mcp.on, warn: mcp.reconnecting, title: mcp.reconnecting ? mcp.titleExtra.slice(1) : agent + ' drives this desktop through vibeos-mcp with its own model. No model is connected here.' };
